@@ -143,16 +143,15 @@ class MoexClient:
         use_algo = bool(token) and not (self.login and self.password)
         if "apim.moex.com" in url and token:
             use_algo = True
-        client = self._insecure_client if use_algo or (self.login and self.password) else self._client
+        # Cloud Agent / MITM proxies break default TLS verify — always use insecure client.
+        client = self._insecure_client
         req_url = url
         if use_algo:
             if ISS_BASE in req_url:
                 req_url = req_url.replace(ISS_BASE, ALGOPACK_BASE)
             headers["Authorization"] = f"Bearer {token}"
-            client = self._insecure_client
         elif self.login and self.password:
             self._ensure_auth()
-            client = self._insecure_client
         last: Exception | None = None
         for i in range(max(1, tries)):
             try:
@@ -162,7 +161,6 @@ class MoexClient:
                     self._ensure_auth()
                     req_url = url.replace(ALGOPACK_BASE, ISS_BASE) if ALGOPACK_BASE in url else url
                     headers = {}
-                    client = self._insecure_client
                     use_algo = False
                     continue
                 resp.raise_for_status()

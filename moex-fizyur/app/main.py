@@ -1422,7 +1422,7 @@ def crisis_dashboard() -> dict:
 
 
 @app.get("/api/crisis/core")
-def crisis_core(days: int = Query(default=40, ge=5, le=60)) -> dict:
+def crisis_core(days: int = Query(default=18, ge=5, le=60)) -> dict:
     """Fast core: quotes + futures FIZ/YUR + alerts (no options board)."""
     try:
         return _cached(f"crisis:core:{days}", 60.0, lambda: crisis_audit.build_core(days))

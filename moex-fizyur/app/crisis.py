@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from datetime import date, timedelta
 from pathlib import Path
@@ -21,40 +22,33 @@ ALERT_PRICE_UP_PCT = 2.0
 ALERT_REBOUND_PP = 8.0
 CRISIS_SEP_LOW_PCT = 11.73  # 2026-09-21 reference low
 
-_CLIENT: httpx.Client | None = None
+_THREAD_LOCAL = threading.local()
 
 
-def _client(verify: bool = True) -> httpx.Client:
-    """Shared ISS client. verify=False for MITM/proxy environments (Cloud Agent)."""
-    global _CLIENT
-    key = "secure" if verify else "insecure"
-    if not hasattr(_client, "_pool"):
-        _client._pool = {}  # type: ignore[attr-defined]
-    pool: dict[str, httpx.Client] = _client._pool  # type: ignore[attr-defined]
-    c = pool.get(key)
+def _client() -> httpx.Client:
+    """Per-thread ISS client (verify=False for Cloud Agent MITM)."""
+    c = getattr(_THREAD_LOCAL, "client", None)
     if c is None or c.is_closed:
         c = httpx.Client(
-            timeout=httpx.Timeout(60.0, connect=25.0),
+            timeout=httpx.Timeout(45.0, connect=20.0),
             follow_redirects=True,
-            verify=verify,
+            verify=False,
             headers={"User-Agent": "moex-fizyur/1.1.3"},
         )
-        pool[key] = c
-    _CLIENT = c
+        _THREAD_LOCAL.client = c
     return c
 
 
-def _get(url: str, params: dict | None = None, timeout: float = 55.0, tries: int = 5) -> dict:
+def _get(url: str, params: dict | None = None, timeout: float = 45.0, tries: int = 3) -> dict:
     last: Exception | None = None
     for i in range(tries):
-        verify = i < 2  # first attempts verify TLS; then fall back for corporate MITM
         try:
-            r = _client(verify=verify).get(url, params=params or {"iss.meta": "off"}, timeout=timeout)
+            r = _client().get(url, params=params or {"iss.meta": "off"}, timeout=timeout)
             r.raise_for_status()
             return r.json()
         except Exception as exc:  # noqa: BLE001
             last = exc
-            time.sleep(0.6 * (i + 1))
+            time.sleep(0.25 * (i + 1))
     raise RuntimeError(f"ISS GET failed after {tries} tries: {last}") from last
 
 
@@ -181,22 +175,31 @@ def fetch_fut_openpositions(day: str) -> dict[str, Any] | None:
 
 
 def fut_history(n_days: int = 20) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
+    """Fetch last n trading days of Si openpositions (parallel, weekdays only)."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    # Build weekday candidates with slack for holidays/empty rows
+    candidates: list[str] = []
     d = date.today()
-    empty = 0
-    while len(out) < n_days and empty < 14:
+    while len(candidates) < n_days + 12:
         if d.weekday() < 5:
-            try:
-                snap = fetch_fut_openpositions(d.isoformat())
-                if snap:
-                    out.append(snap)
-                    empty = 0
-                else:
-                    empty += 1
-            except Exception:  # noqa: BLE001
-                empty += 1
+            candidates.append(d.isoformat())
         d -= timedelta(days=1)
+
+    out: list[dict[str, Any]] = []
+    # Parallel ISS pulls — sequential path was ~3–4 min for 40 days
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futs = {pool.submit(fetch_fut_openpositions, day): day for day in candidates}
+        for fut in as_completed(futs):
+            try:
+                snap = fut.result()
+            except Exception:  # noqa: BLE001
+                continue
+            if snap:
+                out.append(snap)
     out.sort(key=lambda x: x["date"])
+    if len(out) > n_days:
+        out = out[-n_days:]
     return out
 
 
