@@ -1,0 +1,2064 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Si Cluster · ФИЗ/ЮР</title>
+  <script src="/static/lightweight-charts.js"></script>
+  <style>
+    :root { --bg:#0c1218; --ink:#dce6ef; --muted:#8aa0b5; --line:rgba(180,205,230,.12); --long:#26c281; --short:#ef5350; --accent:#7dd3fc; --yur:#f59e0b; --now:#ff5c7a; --exp:#7ec8ff; }
+    * { box-sizing:border-box; }
+    html, body { height:100%; }
+    body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--ink); display:flex; flex-direction:column; }
+    .toolbar { display:flex; flex-wrap:wrap; gap:.3rem; align-items:center; padding:.22rem .55rem; border-bottom:1px solid var(--line); flex-shrink:0; background:#101820; }
+    .sym-btn { display:flex; align-items:center; gap:.4rem; padding:.28rem .5rem; border-radius:6px; border:1px solid var(--line); background:#16202a; color:var(--ink); cursor:pointer; font-weight:700; }
+    .sym-btn small { color:var(--muted); font-weight:500; }
+    .tf, .tab { padding:.26rem .45rem; border-radius:5px; border:1px solid transparent; background:transparent; color:var(--muted); cursor:pointer; font-size:.76rem; font-weight:600; }
+    .tf.active, .tab.active { color:#fff; background:#243040; border-color:#3a5068; }
+    .mode { display:flex; gap:0; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+    .mode .tab { border-radius:0; border:none; padding:.28rem .55rem; }
+    .mode .tab.active { background:#2d6aa8; color:#fff; }
+    input[type=date], button.icon, select, .preset { padding:.26rem .45rem; border-radius:6px; border:1px solid var(--line); background:#16202a; color:var(--ink); cursor:pointer; font-size:.76rem; }
+    button.primary { background:#2d6aa8; color:#fff; border:none; font-weight:700; padding:.28rem .5rem; border-radius:6px; cursor:pointer; font-size:.76rem; }
+    button.primary:disabled { opacity:.45; cursor:not-allowed; }
+    .spacer { flex:1; }
+    #status { color:var(--muted); font-size:.7rem; max-width:min(280px,24vw); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .volf { display:flex; gap:0; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+    .volf button { padding:.26rem .45rem; border:none; background:transparent; color:var(--muted); cursor:pointer; font-size:.74rem; font-weight:700; }
+    .volf button.on { background:#2d6aa8; color:#fff; }
+    .chk { display:flex; align-items:center; gap:.28rem; font-size:.76rem; color:var(--ink); cursor:pointer; padding:.15rem .3rem; }
+    .chk input { accent-color:#2d6aa8; }
+    #banner { display:none; margin:.3rem .6rem; padding:.45rem; border-radius:6px; background:#3a2e12; color:#fde68a; font-size:.82rem; }
+    #banner.show { display:block; }
+    .hud .px, .px { font-size:1rem; font-weight:700; font-family:ui-monospace,monospace; }
+    .px.up { color:var(--long); } .px.dn { color:var(--short); }
+    .pill { font-size:.65rem; font-weight:800; letter-spacing:.04em; padding:.1rem .35rem; border-radius:999px; border:1px solid var(--line); color:var(--muted); }
+    .pill.live { color:#062214; background:var(--long); border-color:transparent; }
+    .pill.delayed, .pill.open { color:#3a2e12; background:#fbbf24; border-color:transparent; }
+    .pill.closed { color:#fde68a; background:#3a2e12; }
+    .bbo { color:var(--muted); font-size:.74rem; font-family:ui-monospace,monospace; }
+    .bbo b.bid { color:var(--long); font-weight:700; }
+    .bbo b.ask { color:var(--short); font-weight:700; }
+    .actionbar { flex-wrap:wrap; gap:.35rem; align-items:center; padding:.2rem .55rem .25rem; border-bottom:1px solid var(--line); flex-shrink:0; font-size:.76rem; }
+    .sig { font-weight:700; padding:.18rem .45rem; border-radius:6px; border:1px solid var(--line); }
+    .sig.wait { color:var(--muted); }
+    .sig.short { color:#fff; background:var(--short); border-color:transparent; }
+    .sig.long { color:#062214; background:var(--long); border-color:transparent; }
+    .sig.weak { color:#3a2e12; background:#fbbf24; border-color:transparent; }
+    .ticket .buy { background:var(--long); color:#062214; border:none; font-weight:800; padding:.26rem .6rem; border-radius:6px; cursor:pointer; }
+    .ticket .sell { background:var(--short); color:#fff; border:none; font-weight:800; padding:.26rem .6rem; border-radius:6px; cursor:pointer; }
+    .note { color:var(--muted); font-size:.7rem; }
+    .journal { display:none; grid-template-columns:1fr 1fr; gap:1rem; padding:.4rem .7rem .55rem; border-bottom:1px solid var(--line); max-height:160px; overflow:auto; font:12px/1.4 ui-monospace,monospace; flex-shrink:0; }
+    .journal.open { display:grid; }
+    .journal h4 { margin:0 0 .25rem; font:700 11px system-ui; color:var(--muted); }
+    .journal .row { padding:.12rem 0; border-bottom:1px solid var(--line); }
+    .layout { flex:1; display:flex; min-height:0; padding:0; }
+    .charts-stack { position:relative; flex:1; min-height:0; min-width:0; display:flex; isolation:isolate; }
+    .charts { flex:1; display:grid; grid-template-rows:1fr; min-height:0; min-width:0; }
+    #chartPrice { min-height:0; }
+    .chart-wrap { position:relative; min-height:0; overflow:hidden; }
+    .chart-wrap.aux { display:none; }
+    .pane-xhair { position:absolute; top:0; bottom:0; width:0; left:0; border-left:1px solid rgba(220,230,240,.85); pointer-events:none; z-index:30; display:none; }
+    .pane-label { display:none; }
+    .side {
+      display:none; width:min(320px,34vw); flex-shrink:0; overflow:auto;
+      border-left:1px solid var(--line); background:#0e161e; padding:.45rem .55rem .8rem;
+    }
+    body.dock-on .side { display:flex; flex-direction:column; }
+    .dock-head {
+      font-size:.72rem; font-weight:800; letter-spacing:.06em; text-transform:uppercase;
+      color:#c5d4e4; padding:.15rem 0 .4rem; border-bottom:1px solid var(--line); margin-bottom:.35rem; flex-shrink:0;
+    }
+    .side h3 { margin:.55rem 0 .25rem; font-size:.68rem; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); font-weight:700; }
+    .side .brief { padding:.4rem .5rem; border-radius:8px; border:1px solid var(--line); background:#121c26; margin-bottom:.35rem; font-size:.8rem; line-height:1.35; }
+    .side .brief.long { border-color:rgba(38,194,129,.35); }
+    .side .brief.short { border-color:rgba(239,83,80,.35); }
+    .side .brief.wait { color:var(--muted); }
+    .side .side-note { color:var(--muted); font-size:.72rem; margin-top:.2rem; }
+    .side .block { margin-top:.35rem; }
+    .side ul.points { margin:.15rem 0 0; padding-left:1rem; color:var(--muted); font-size:.74rem; }
+    .actionbar, .desk { display:none; }
+    body.trade-on .actionbar { display:flex; }
+    body.desk-on .desk { display:grid; }
+    .more-panel {
+      display:none; flex-wrap:wrap; gap:.35rem; align-items:center;
+      padding:.3rem .55rem; border-bottom:1px solid var(--line); background:#0e161e; flex-shrink:0;
+    }
+    body.more-on .more-panel { display:flex; }
+    .desk {
+      grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:.35rem;
+      padding:.35rem .55rem; border-bottom:1px solid var(--line); background:#0e161e; flex-shrink:0;
+    }
+    .desk .cell { padding:.35rem .45rem; border-radius:7px; border:1px solid var(--line); background:#121c26; min-width:0; }
+    .desk .lab { font-size:.62rem; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); font-weight:700; }
+    .desk .val { font:700 .92rem/1.25 ui-monospace,monospace; margin-top:.12rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .desk .sub { font-size:.68rem; color:var(--muted); margin-top:.08rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .desk .val.warn { color:#fbbf24; } .desk .val.crit { color:#ff8a8a; } .desk .val.ok { color:var(--long); }
+    .desk .val.neg { color:var(--short); } .desk .val.pos { color:var(--long); }
+    body.panes-on .chart-wrap.aux { display:block; }
+    body.panes-on .charts { grid-template-rows:1.55fr .55fr .45fr; }
+    body.panes-on .pane-label { display:block; position:absolute; top:4px; left:8px; z-index:2; font-size:.65rem; color:var(--muted); }
+    .stat { padding:.2rem 0; font-family:ui-monospace,monospace; font-size:.78rem; }
+    .tog { cursor:pointer; padding:.26rem .45rem; border-radius:5px; border:1px solid var(--line); background:#16202a; color:var(--ink); font-size:.74rem; }
+    .tog.on { background:#243040; color:#fff; }
+    .tog.on[data-who="fiz"]{ background:var(--long); color:#062214; border:none; }
+    .tog.on[data-who="yur"]{ background:var(--yur); color:#3a2e12; border:none; }
+    .overlay { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; z-index:50; }
+    .overlay.open { display:block; }
+    .picker { position:fixed; top:8%; left:50%; transform:translateX(-50%); width:min(480px,92vw); max-height:70vh; background:#16202a; border:1px solid var(--line); border-radius:12px; display:none; z-index:60; overflow:hidden; flex-direction:column; }
+    .picker.open { display:flex; }
+    .picker-head input { width:100%; padding:.65rem .75rem; border:none; border-bottom:1px solid var(--line); background:#0c1218; color:var(--ink); font-size:16px; }
+    .pick { display:flex; gap:.55rem; align-items:flex-start; width:100%; text-align:left; padding:.55rem .8rem; border:none; border-bottom:1px solid var(--line); background:transparent; color:var(--ink); cursor:pointer; }
+    .pick:hover, .pick.active { background:#243040; }
+    .pick .dot { width:8px; height:8px; border-radius:50%; margin-top:.45rem; background:#3a5068; flex-shrink:0; }
+    .pick.bear .dot { background:var(--short); } .pick.bull .dot { background:var(--long); } .pick.neutral .dot { background:var(--muted); }
+    .pick .idea { display:block; color:var(--muted); font-size:.72rem; font-weight:500; margin-top:.15rem; }
+    a.link { color:var(--accent); text-decoration:none; font-size:.82rem; }
+    .view { flex:1; min-height:0; display:flex; flex-direction:column; }
+    label.qty-lab { color:var(--muted); font-size:.76rem; display:flex; align-items:center; gap:.3rem; }
+    input.qty { width:4.4rem; padding:.28rem .35rem; border-radius:6px; border:1px solid var(--line); background:#0c1218; color:var(--ink); font-size:.78rem; }
+    table.chain { width:100%; border-collapse:collapse; font-family:ui-monospace,monospace; font-size:.7rem; }
+    table.chain th, table.chain td { padding:.18rem .28rem; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
+    table.chain th { color:var(--muted); font-weight:600; position:sticky; top:0; background:#121a22; z-index:1; }
+    table.chain td.k { text-align:center; font-weight:700; color:var(--yur); }
+    table.chain tr.atm td.k { background:#1e3348; color:#fff; }
+    table.chain .opt-cell { cursor:pointer; }
+    table.chain .opt-cell:hover { background:#1a2836; }
+    table.chain .bid { color:var(--long); }
+    table.chain .ask { color:var(--short); }
+    .payoff-wrap { flex:1; min-height:220px; position:relative; }
+    #payoff { width:100%; height:100%; display:block; }
+    .payoff-tip {
+      display:none; position:absolute; pointer-events:none; z-index:4;
+      background:#121a22; border:1px solid var(--line); border-radius:6px;
+      padding:.3rem .45rem; font:12px ui-monospace,monospace; min-width:128px;
+    }
+    .payoff-tip.show { display:block; }
+    .opt-stats { padding:.45rem .7rem .25rem; border-top:1px solid var(--line); font:13px/1.45 ui-monospace,monospace; }
+    .opt-stats .row { color:var(--ink); }
+    .opt-stats .row .c { color:#22d3ee; }
+    .opt-stats .total { font-size:1.15rem; font-weight:800; color:#4ade80; margin:.2rem 0 .15rem; }
+    .opt-stats .note { color:var(--muted); font-size:.72rem; line-height:1.35; margin-top:.2rem; }
+    .legs { padding:.25rem .7rem .55rem; border-top:1px solid var(--line); max-height:150px; overflow:auto; }
+    .leg { display:flex; gap:.45rem; align-items:flex-start; padding:.28rem 0; border-bottom:1px solid var(--line); font-family:ui-monospace,monospace; font-size:.78rem; }
+    .leg .grow { flex:1; }
+    .leg .sub { color:var(--muted); font-size:.7rem; margin-top:.12rem; }
+    .leg button { padding:.12rem .35rem; font-size:.7rem; }
+    #barTip {
+      display:none; position:absolute; z-index:40; pointer-events:none;
+      background:#121a22; border:1px solid var(--line); border-radius:8px;
+      padding:.4rem .5rem; font:11px/1.35 ui-monospace,monospace; min-width:320px;
+      box-shadow:0 8px 28px rgba(0,0,0,.45);
+    }
+    #barTip.show { display:block; }
+    #barTip h4 { margin:0 0 .25rem; font-size:.72rem; color:#c5d4e4; font-weight:700; }
+    #barTip table { width:100%; border-collapse:collapse; }
+    #barTip th, #barTip td { padding:.08rem .22rem; text-align:right; }
+    #barTip th { color:var(--muted); font-weight:600; }
+    #barTip td.who { text-align:center; font-weight:800; }
+    #barTip .f { color:var(--long); } #barTip .u { color:var(--short); }
+    .opt-win {
+      display:none; position:fixed; z-index:45; width:min(920px,94vw); height:min(620px,86vh);
+      left:50%; top:48%; transform:translate(-50%,-50%);
+      background:#0e161e; border:1px solid #3a5068; border-radius:10px;
+      box-shadow:0 18px 50px rgba(0,0,0,.55); flex-direction:column; overflow:hidden;
+    }
+    .opt-win.open { display:flex; }
+    .opt-win-head {
+      display:flex; align-items:center; gap:.5rem; padding:.4rem .65rem;
+      background:#15202c; border-bottom:1px solid var(--line); cursor:move; flex-shrink:0;
+    }
+    .opt-win-head .ttl { flex:1; font-size:.8rem; color:#c5d4e4; }
+    .opt-win-head .meta { color:var(--muted); font-size:.7rem; }
+    .opt-win-head .x { background:transparent; border:none; color:#c5d4e4; font-size:1.2rem; cursor:pointer; padding:0 .35rem; }
+    .opt-win-tools { display:flex; flex-wrap:wrap; gap:.3rem; align-items:center; padding:.35rem .55rem; border-bottom:1px solid var(--line); flex-shrink:0; }
+    .opt-win-body { flex:1; display:grid; grid-template-columns:minmax(0,1fr); min-height:0; }
+    .opt-win.show-chain .opt-win-body { grid-template-columns:minmax(240px,.85fr) minmax(0,1.2fr); }
+    .opt-board { display:none; overflow:auto; border-right:1px solid var(--line); }
+    .opt-win.show-chain .opt-board { display:block; }
+    .opt-right { display:flex; flex-direction:column; min-height:0; overflow:hidden; background:#0c141c; }
+    .face { display:inline-block; width:1.1rem; height:1.1rem; line-height:1.1rem; text-align:center; border-radius:50%; font-size:.65rem; font-weight:800; }
+    .face.f { background:var(--long); color:#062214; }
+    .face.u { background:var(--short); color:#fff; }
+    .view.hidden { display:none !important; }
+    #view-crisis { overflow:auto; padding:.55rem .7rem 1.2rem; background:linear-gradient(180deg,#0a1218 0%,#0e1820 40%,#0c1218 100%); }
+    .cr-top { display:flex; flex-wrap:wrap; gap:.55rem; align-items:flex-start; margin-bottom:.7rem; }
+    .cr-verdict { flex:1; min-width:220px; font-size:1.05rem; font-weight:800; padding:.55rem .7rem; border-radius:8px; border:1px solid var(--line); background:#121c26; }
+    .cr-verdict.ok { color:var(--long); border-color:rgba(38,194,129,.35); }
+    .cr-verdict.warn { color:#fbbf24; border-color:rgba(251,191,36,.35); background:#2a2210; }
+    .cr-verdict.crit { color:#ff8a8a; border-color:rgba(239,83,80,.45); background:#2a1414; }
+    .cr-px { font-family:ui-monospace,monospace; font-size:1.15rem; font-weight:700; padding:.45rem .65rem; border-radius:8px; border:1px solid var(--line); background:#121c26; }
+    .cr-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:.65rem; }
+    .cr-sec { border:1px solid var(--line); border-radius:8px; padding:.55rem .65rem; background:rgba(18,28,38,.7); }
+    .cr-sec h3 { margin:0 0 .4rem; font-size:.78rem; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); font-weight:700; }
+    .cr-sec p.read { margin:.35rem 0 0; color:var(--muted); font-size:.78rem; line-height:1.4; }
+    .cr-kv { display:grid; grid-template-columns:1fr auto; gap:.15rem .6rem; font:12px/1.45 ui-monospace,monospace; }
+    .cr-kv span:nth-child(odd) { color:var(--muted); }
+    .cr-alert { padding:.35rem .5rem; border-radius:6px; margin:.25rem 0; font-size:.8rem; }
+    .cr-alert.warning { background:#2a2210; color:#fde68a; }
+    .cr-alert.critical { background:#2a1414; color:#fecaca; }
+    .cr-check { display:flex; gap:.45rem; align-items:center; padding:.22rem 0; border-bottom:1px solid var(--line); font-size:.8rem; }
+    .cr-check .dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; }
+    .cr-check .dot.ok { background:var(--long); }
+    .cr-check .dot.bad { background:var(--short); }
+    .cr-check .val { margin-left:auto; font-family:ui-monospace,monospace; color:var(--muted); }
+    table.cr { width:100%; border-collapse:collapse; font:11px/1.35 ui-monospace,monospace; }
+    table.cr th, table.cr td { padding:.18rem .28rem; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
+    table.cr th { color:var(--muted); font-weight:600; text-align:right; }
+    table.cr td.l, table.cr th.l { text-align:left; }
+    .cr-neg { color:var(--short); } .cr-pos { color:var(--long); }
+    .cr-note { color:var(--muted); font-size:.72rem; margin:.4rem 0 0; }
+    button.crisis-tab.on { background:#8b3a3a; color:#fff; border-color:#a84848; }
+    .cr-chart-sec { grid-column:1/-1; }
+    #crChartWrap { height:min(360px,46vh); min-height:240px; position:relative; border-radius:6px; overflow:hidden; background:#0a1218; }
+    #crChart { width:100%; height:100%; }
+    .cr-legend { display:flex; flex-wrap:wrap; gap:.55rem 1rem; margin:.35rem 0 .15rem; font-size:.72rem; color:var(--muted); }
+    .cr-legend i { display:inline-block; width:12px; height:3px; border-radius:1px; margin-right:.28rem; vertical-align:middle; }
+  </style>
+</head>
+<body>
+  <!-- Как на видео Трубина: символ · режимы · Юр/Физ · 5/10/20 · ТФ · цена · Опцион. Остальное в «Ещё». -->
+  <div class="toolbar">
+    <button class="sym-btn" id="openPicker" title="Инструмент"><span id="symLabel">Si</span><small id="symName">USD/RUB</small></button>
+    <div class="mode" id="chartModes">
+      <button class="tab active" data-chart="cluster" title="Кластеры ФУТОИ физ/юр (не footprint)">Cluster</button>
+      <button class="tab" data-chart="volume">Volume</button>
+      <button class="tab" data-chart="delta">Delta</button>
+      <button class="tab" data-chart="bidask" title="Лучшие Bid/Ask ISS, не стакан L2">Bid/Ask</button>
+    </div>
+    <label class="chk"><input type="checkbox" id="whoYur" checked> Юрики</label>
+    <label class="chk"><input type="checkbox" id="whoFiz" checked> Физики</label>
+    <div class="volf" id="volFilters" title="Мин. размер кластера, тыс. контрактов Δ FUTOI">
+      <button data-mln="5">5</button>
+      <button data-mln="10">10</button>
+      <button data-mln="20">20</button>
+    </div>
+    <div id="tfGroup" style="display:flex;gap:.12rem;flex-wrap:wrap"></div>
+    <span class="px" id="ohlc" title="">—</span>
+    <button class="primary" id="openOpt" title="Опционная конструкция · O">Опцион</button>
+    <button class="tog on" id="togDock" title="Выводы справа">Выводы</button>
+    <span class="spacer"></span>
+    <span class="pill" id="livePill">…</span>
+    <button class="tog" id="togMore" title="Доп. панели">Ещё</button>
+    <span id="status">загрузка…</span>
+  </div>
+  <div class="more-panel" id="morePanel">
+    <span class="bbo" id="bbo"></span>
+    <button class="preset crisis-tab" id="openCrisis" title="Кризис · C">Кризис</button>
+    <button class="tog" id="togDesk" title="Полоса ФИЗ/OI PCR">Desk</button>
+    <button class="tog" id="togPanes" title="Нетто Ф/Ю и delta">Панели</button>
+    <button class="tog" id="togTrade" title="Paper-сделки">Paper</button>
+    <select id="history" title="История">
+      <option value="auto">история авто</option>
+      <option value="3">3 дня</option>
+      <option value="7">7 дней</option>
+      <option value="14">14 дней</option>
+    </select>
+    <input id="day" type="date">
+    <button class="primary" id="load">Обновить</button>
+    <a class="link" href="/setup">настройки</a>
+  </div>
+  <div class="actionbar" id="actionbar">
+    <span class="sig wait" id="sigBadge">конфликт …</span>
+    <button class="primary" id="takeSignal" disabled>взять сигнал</button>
+    <span class="note" id="sigWhy"></span>
+    <span class="spacer"></span>
+    <label class="qty-lab">лоты <input class="qty" id="lotQty" type="number" value="1" min="1" step="1"></label>
+    <span class="ticket">
+      <button class="buy" id="btnBuy">Купить</button>
+      <button class="sell" id="btnSell">Продать</button>
+    </span>
+    <span id="posLine">paper</span>
+    <button class="tog" id="btnFlat">закрыть</button>
+    <button class="tog" id="togJournal">журнал</button>
+    <span class="note" id="histBit"></span>
+  </div>
+  <div class="journal" id="journal">
+    <div><h4>Сигналы</h4><div id="sigLog">пока пусто</div></div>
+    <div><h4>Paper · ISS bid/ask, не биржа</h4><div id="fillLog">пока пусто</div></div>
+  </div>
+  <div id="banner"></div>
+  <div class="desk" id="desk" title="Срез для анализа · free ISS">
+    <div class="cell"><div class="lab">Вердикт</div><div class="val" id="deskVerdict">…</div><div class="sub" id="deskAsOf">desk</div></div>
+    <div class="cell"><div class="lab">Spot / SiZ6</div><div class="val" id="deskPx">—</div><div class="sub" id="deskPxSub">—</div></div>
+    <div class="cell"><div class="lab">ФИЗ / OI</div><div class="val" id="deskFizPct">—</div><div class="sub" id="deskFizSub">порог 28 / 32%</div></div>
+    <div class="cell"><div class="lab">ЮР net</div><div class="val" id="deskYur">—</div><div class="sub" id="deskYurSub">5д Δ ФИЗ</div></div>
+    <div class="cell"><div class="lab">PCR OI / Vol</div><div class="val" id="deskPcr">—</div><div class="sub" id="deskFlow">flow</div></div>
+    <div class="cell"><div class="lab">Put / Call wall</div><div class="val" id="deskWalls">—</div><div class="sub" id="deskWallSub">ближняя эксп.</div></div>
+  </div>
+
+  <div class="view" id="view-chart">
+    <div class="layout">
+      <div class="charts-stack" id="chartsStack">
+        <div class="charts">
+          <div class="chart-wrap"><div id="chartPrice" style="height:100%"></div><div class="pane-xhair"></div><div id="barTip"></div></div>
+          <div class="chart-wrap aux"><div class="pane-label" id="netPaneLabel">нетто</div><div id="chartNet" style="height:100%"></div></div>
+          <div class="chart-wrap aux"><div class="pane-label">delta</div><div id="chartFlow" style="height:100%"></div></div>
+        </div>
+      </div>
+      <aside class="side" id="analysisDock">
+        <div class="dock-head">Выводы</div>
+        <div id="meta"></div>
+        <div id="deskSide"></div>
+        <div id="detail"></div>
+      </aside>
+    </div>
+  </div>
+
+  <div class="view hidden" id="view-crisis">
+    <div class="cr-top">
+      <div class="cr-verdict" id="crVerdict">загрузка…</div>
+      <div class="cr-px" id="crPx">SiZ6 —</div>
+      <button class="primary" id="crRefresh">Обновить аудит</button>
+    </div>
+    <div class="cr-grid">
+      <section class="cr-sec cr-chart-sec">
+        <h3>График позиций Si · нетто ФИЗ % OI и ЮР</h3>
+        <div class="cr-legend">
+          <span><i style="background:#3dd68c"></i>нетто ФИЗ / OI %</span>
+          <span><i style="background:#fbbf24"></i>нетто ЮР (контракты, прав. шкала)</span>
+          <span><i style="background:#f59e0b;height:0;border-top:2px dashed #f59e0b"></i>warn 28%</span>
+          <span><i style="background:#ef5350;height:0;border-top:2px dashed #ef5350"></i>crit 32%</span>
+        </div>
+        <div id="crChartWrap"><div id="crChart"></div></div>
+        <p class="cr-note">Это дневной openpositions (free ISS) — тот же ряд, что в таблице ниже. Кластеры F/U на свечах 5м требуют ALGOPACK token на /setup.</p>
+      </section>
+      <section class="cr-sec"><h3>Алерты</h3><div id="crAlerts"></div></section>
+      <section class="cr-sec"><h3>Чеклист</h3><div id="crCheck"></div></section>
+      <section class="cr-sec"><h3>Фьючерс Si · FIZ/YUR (openpositions)</h3><div id="crFut"></div></section>
+      <section class="cr-sec"><h3>Опционы Si · FIZ/YUR</h3><div id="crOptPos"></div></section>
+      <section class="cr-sec" style="grid-column:1/-1"><h3>Доска ROPD · PCR / стены</h3><div id="crBoard"></div></section>
+      <section class="cr-sec" style="grid-column:1/-1"><h3>История нетто ФИЗ</h3><div id="crHist"></div><p class="cr-note">Пороги: warn 28% / crit 32% нетто ФИЗ от true OI · spike +250k/5д · ЮР нетто-лонг · OI↓+цена↑ · rebound от 11.73%. Данные: публичный ISS, без SSO.</p></section>
+    </div>
+  </div>
+
+  <div class="opt-win" id="optWin">
+    <div class="opt-win-head" id="optWinHead">
+      <span class="ttl">Опционная конструкция — результат по текущей цене фьючерса <b id="optUnder">Si</b></span>
+      <span class="meta" id="optLoaded"></span>
+      <button class="x" id="optWinClose" title="Закрыть">×</button>
+    </div>
+    <div class="opt-win-tools">
+      <select id="optSeries" title="Серия"></select>
+      <label class="qty-lab">кол-во <input class="qty" id="optQty" type="number" value="1" step="1"></label>
+      <button class="tog" id="optShort" title="Отрицательный объём">шорт</button>
+      <button class="preset" id="optAddFut">+ фьючерс</button>
+      <button class="primary" id="optReel" title="+200 ATM пут и +100 фьючерс">+200 пут +100 фьюч.</button>
+      <button class="preset" id="optClear">сброс</button>
+      <button class="tog" id="optToggleChain">доска</button>
+    </div>
+    <div class="opt-win-body">
+      <div class="opt-board">
+        <table class="chain" id="optChain"><thead></thead><tbody></tbody></table>
+      </div>
+      <div class="opt-right">
+        <div class="payoff-wrap"><canvas id="payoff"></canvas><div id="payoffTip" class="payoff-tip"></div></div>
+        <div class="opt-stats" id="optStats"></div>
+        <div class="legs" id="optLegs"><div class="stat">пресет +200 пут +100 фьюч. или открой доску</div></div>
+      </div>
+    </div>
+  </div>
+  <div class="overlay" id="overlay"></div>
+  <div class="picker" id="picker">
+    <div class="picker-head"><input id="symSearch" placeholder="Инструмент · красный вниз, зелёный вверх" autocomplete="off"></div>
+    <div id="symList" style="overflow:auto;flex:1"></div>
+  </div>
+  <script>
+    const $ = id => document.getElementById(id);
+    const state = {
+      ticker: "Si", name: "USD/RUB", tf: "5", history: "auto", view: "chart",
+      chartMode: "cluster", volFilter: 5, showTrades: false,
+      instruments: [], data: null, watch: {}, quotes: {},
+      layersOn: { clusters:true, stops:false },
+      showWho: { fiz:true, yur:true },
+      optLines: [],
+      priceLines: [],
+      wallLines: [],
+      desk: null, deskTimer: null,
+      dockOn: true, panesOn: false, deskOn: false, tradeOn: false, moreOn: false,
+      loading: false, loadSeq: 0, loadAbort: null,
+      live: null, paper: null, signal: null,
+      liveTimer: null, signalTimer: null, optTimer: null,
+      bidLine: null, askLine: null,
+    };
+    function applyChrome() {
+      document.body.classList.toggle("dock-on", state.dockOn);
+      document.body.classList.toggle("panes-on", state.panesOn);
+      document.body.classList.toggle("desk-on", state.deskOn);
+      document.body.classList.toggle("trade-on", state.tradeOn);
+      document.body.classList.toggle("more-on", state.moreOn);
+      const setTog = (id, on) => { const el = $(id); if (el) el.classList.toggle("on", !!on); };
+      setTog("togDock", state.dockOn);
+      setTog("togPanes", state.panesOn);
+      setTog("togDesk", state.deskOn);
+      setTog("togTrade", state.tradeOn);
+      setTog("togMore", state.moreOn);
+    }
+    applyChrome();
+    const TIMEFRAMES = [
+      {id:"1",label:"1m",key:"1"},{id:"5",label:"5m",key:"2"},{id:"15",label:"15m",key:"3"},
+      {id:"30",label:"30m",key:"4"},{id:"60",label:"1h",key:"5"},{id:"240",label:"4h",key:"6"},{id:"D",label:"1D",key:"7"},
+    ];
+    const VISIBLE = { "1":160, "5":90, "15":80, "30":70, "60":64, "240":48, "D":90 };
+    const BAR_SPACING = { "1": 5, "5": 8, "15": 10, "30": 11, "60": 12, "240": 14, "D": 11 };
+    const params = new URLSearchParams(location.search);
+    if (params.get("ticker")) state.ticker = params.get("ticker");
+    if (params.get("tf")) state.tf = params.get("tf");
+    if (params.get("history")) state.history = params.get("history");
+    if (params.get("view") === "options") state.view = "options";
+    if (params.get("view") === "crisis") state.view = "crisis";
+    if (params.get("chart")) state.chartMode = params.get("chart");
+    // Live chart: default day = today (MSK≈UTC+3; use local calendar date in browser / server MSK)
+    (function initDay() {
+      if (params.get("day")) { $("day").value = params.get("day"); return; }
+      // Moscow date roughly: UTC+3
+      const d = new Date(Date.now() + 3 * 3600 * 1000);
+      $("day").value = d.toISOString().slice(0, 10);
+    })();
+    $("history").value = state.history;
+
+    const SCALE_W = 88;
+    const dark = {
+      layout:{ background:{ type:"solid", color:"#0c1218" }, textColor:"#8aa0b5", attributionLogo:false },
+      grid:{ vertLines:{ color:"#18222c" }, horzLines:{ color:"#18222c" } },
+      crosshair:{
+        mode: LightweightCharts.CrosshairMode.Normal,
+        vertLine:{ color:"#dce6ef", width:1, style:0, visible:true, labelVisible:false },
+        horzLine:{ color:"#89a0b3", width:1, style:2, visible:true, labelVisible:true },
+      },
+      timeScale:{ timeVisible:true, secondsVisible:false, borderColor:"#1c2834", rightOffset:4, barSpacing:8, minBarSpacing:3, visible:true },
+      leftPriceScale:{ visible:false, borderVisible:false },
+      rightPriceScale:{ borderColor:"#1c2834", minimumWidth:SCALE_W, scaleMargins:{ top:0.08, bottom:0.18 } },
+      handleScroll:{ mouseWheel:true, pressedMouseMove:true, horzTouchDrag:true },
+      handleScale:{ axisPressedMouseMove:true, mouseWheel:true, pinch:true },
+      localization:{ locale:"ru-RU" },
+    };
+    const priceChart = LightweightCharts.createChart($("chartPrice"), dark);
+    const netChart = LightweightCharts.createChart($("chartNet"), {
+      ...dark,
+      rightPriceScale:{ borderColor:"#1c2834", minimumWidth:SCALE_W, scaleMargins:{ top:0.14, bottom:0.14 } },
+      localization:{ locale:"ru-RU", priceFormatter: v => (v>=0?"+":"") + Math.round(v).toLocaleString("ru-RU") },
+    });
+    const flowChart = LightweightCharts.createChart($("chartFlow"), {
+      ...dark,
+      timeScale:{ ...dark.timeScale, visible:false },
+      rightPriceScale:{ borderColor:"#1c2834", minimumWidth:SCALE_W, scaleMargins:{ top:0.1, bottom:0.05 } },
+    });
+    const candleSeries = priceChart.addCandlestickSeries({
+      upColor:"#26a69a", downColor:"#ef5350",
+      borderUpColor:"#26a69a", borderDownColor:"#ef5350",
+      wickUpColor:"#26a69a", wickDownColor:"#ef5350",
+    });
+    const volSeries = priceChart.addHistogramSeries({
+      priceFormat:{ type:"volume" }, priceScaleId:"",
+      color:"rgba(125,211,252,.25)",
+    });
+    volSeries.priceScale().applyOptions({ scaleMargins:{ top:0.8, bottom:0 } });
+    const fizNet = netChart.addLineSeries({
+      color:"#3dd68c", lineWidth:2, lastValueVisible:true, priceLineVisible:true,
+      priceFormat:{ type:"volume", precision:0 },
+      crosshairMarkerVisible:true,
+    });
+    const yurNet = netChart.addLineSeries({
+      color:"#fbbf24", lineWidth:2, lastValueVisible:true, priceLineVisible:true,
+      priceFormat:{ type:"volume", precision:0 },
+      crosshairMarkerVisible:true,
+    });
+    fizNet.createPriceLine({
+      price: 0, color: "rgba(231,243,235,.22)", lineWidth: 1, lineStyle: 2,
+      axisLabelVisible: false, title: "",
+    });
+    const deltaSer = flowChart.addHistogramSeries({ priceFormat:{ type:"volume" } });
+    const flowGuide = flowChart.addLineSeries({
+      color: "rgba(0,0,0,0)", lineWidth: 1, lastValueVisible: false, priceLineVisible: false,
+      crosshairMarkerVisible: false,
+    });
+    const aligned = { close: new Map(), fiz: new Map(), yur: new Map(), delta: new Map(), fizPlot: new Map(), yurPlot: new Map() };
+    let candleTimes = [];
+    let syncing = false;
+    let syncingX = false;
+
+    function alignToCandles(candles, points) {
+      const pts = [];
+      for (const p of points || []) {
+        if (p && p.time != null && Number.isFinite(Number(p.value))) {
+          pts.push({ time: Number(p.time), value: Number(p.value) });
+        }
+      }
+      pts.sort((a, b) => a.time - b.time);
+      const out = [];
+      const seen = new Set();
+      let i = 0;
+      let last = pts.length ? pts[0].value : 0;
+      for (const c of candles) {
+        const t = Number(c.time);
+        if (seen.has(t)) continue;
+        seen.add(t);
+        while (i < pts.length && pts[i].time <= t) {
+          last = pts[i].value;
+          i += 1;
+        }
+        out.push({ time: t, value: last });
+      }
+      return out;
+    }
+    function rebase(points) {
+      if (!points.length) return [];
+      const lastT = points[points.length - 1].time;
+      const day0 = lastT - (lastT % 86400);
+      let base = points[0].value;
+      for (const p of points) {
+        if (p.time >= day0) { base = p.value; break; }
+      }
+      return points.map(p => ({ time: p.time, value: p.value - base }));
+    }
+    function timeKey(t) {
+      if (t == null) return null;
+      if (typeof t === "number" && Number.isFinite(t)) return t;
+      const n = Number(t);
+      return Number.isFinite(n) ? n : null;
+    }
+    function timeFromParam(param) {
+      if (param && param.logical != null && candleTimes.length) {
+        const i = Math.min(candleTimes.length - 1, Math.max(0, Math.round(param.logical)));
+        return candleTimes[i];
+      }
+      return param ? timeKey(param.time) : null;
+    }
+    function syncFrom(source) {
+      return (range) => {
+        if (!range || syncing) return;
+        syncing = true;
+        [priceChart, netChart, flowChart].forEach(ch => {
+          if (ch === source) return;
+          try { ch.timeScale().setVisibleLogicalRange(range); } catch (e) {}
+        });
+        syncing = false;
+      };
+    }
+    function placeVLineAtClientX(clientX) {
+      document.querySelectorAll(".pane-xhair").forEach(el => {
+        const r = el.parentElement.getBoundingClientRect();
+        const x = clientX - r.left;
+        if (x < 1 || x > r.width - 1) {
+          el.style.display = "none";
+          return;
+        }
+        el.style.display = "block";
+        el.style.left = Math.round(x) + "px";
+      });
+    }
+    function hideVLine() {
+      document.querySelectorAll(".pane-xhair").forEach(el => { el.style.display = "none"; });
+    }
+    function placeVLineFromChart(chartEl, point) {
+      if (!chartEl || !point) { hideVLine(); return; }
+      placeVLineAtClientX(chartEl.getBoundingClientRect().left + point.x);
+    }
+    function moveCrosshair(source, param) {
+      if (syncingX) return;
+      syncingX = true;
+      const t = timeFromParam(param);
+      if (!param || t == null) {
+        [priceChart, netChart, flowChart].forEach(ch => {
+          try { ch.clearCrosshairPosition(); } catch (e) {}
+        });
+        syncingX = false;
+        return;
+      }
+      try {
+        if (aligned.close.has(t))
+          priceChart.setCrosshairPosition(aligned.close.get(t), t, candleSeries);
+        if (aligned.fizPlot.has(t))
+          netChart.setCrosshairPosition(aligned.fizPlot.get(t), t, fizNet);
+        flowChart.setCrosshairPosition(0, t, flowGuide);
+      } catch (e) {}
+      syncingX = false;
+    }
+    priceChart.timeScale().subscribeVisibleLogicalRangeChange(syncFrom(priceChart));
+    netChart.timeScale().subscribeVisibleLogicalRangeChange(syncFrom(netChart));
+    flowChart.timeScale().subscribeVisibleLogicalRangeChange(syncFrom(flowChart));
+
+    function applyTfChartLook() {
+      const spacing = BAR_SPACING[state.tf] || 8;
+      try {
+        priceChart.timeScale().applyOptions({
+          barSpacing: spacing,
+          minBarSpacing: Math.max(2, Math.floor(spacing / 3)),
+          rightOffset: 6,
+          timeVisible: state.tf !== "D",
+        });
+      } catch (_) {}
+    }
+    function showRecent() {
+      applyTfChartLook();
+      const n = (state.data?.candles || []).length;
+      if (n < 8) {
+        try { priceChart.timeScale().fitContent(); } catch (_) {}
+        return;
+      }
+      const vis = VISIBLE[state.tf] || 80;
+      const from = Math.max(0, n - vis);
+      const range = { from, to: n - 1 + 3 };
+      [priceChart, netChart, flowChart].forEach(ch => {
+        try { ch.timeScale().setVisibleLogicalRange(range); } catch (e) {}
+      });
+    }
+    function relayoutCharts() {
+      const els = [$("chartPrice"), $("chartNet"), $("chartFlow")];
+      const chs = [priceChart, netChart, flowChart];
+      const apply = () => {
+        els.forEach((el, i) => {
+          if (!el || el.clientWidth < 40 || el.clientHeight < 40) return;
+          chs[i].applyOptions({ width: el.clientWidth, height: el.clientHeight });
+        });
+        showRecent();
+      };
+      requestAnimationFrame(() => requestAnimationFrame(apply));
+    }
+    [$("chartPrice"), $("chartNet"), $("chartFlow")].forEach((el, i) => {
+      const ch = [priceChart, netChart, flowChart][i];
+      new ResizeObserver(() => {
+        if (el.clientWidth < 40 || el.clientHeight < 40) return;
+        ch.applyOptions({ width: el.clientWidth, height: el.clientHeight });
+      }).observe(el);
+    });
+
+    function renderTf() {
+      $("tfGroup").innerHTML = TIMEFRAMES.map(tf =>
+        `<button class="tf${tf.id===state.tf?" active":""}" data-tf="${tf.id}" ${state.loading ? "disabled":""}>${tf.label}</button>`
+      ).join("");
+      $("tfGroup").querySelectorAll(".tf").forEach(btn => btn.onclick = () => {
+        const next = btn.dataset.tf;
+        if (!next) return;
+        if (state.loading && next === state.tf) return;
+        state.tf = next;
+        renderTf();
+        clearChartPending();
+        load().catch(showErr);
+      });
+    }
+    function clearChartPending() {
+      try {
+        candleSeries.setData([]);
+        volSeries.setData([]);
+        fizNet.setData([]);
+        yurNet.setData([]);
+        deltaSer.setData([]);
+        flowGuide.setData([]);
+        candleSeries.setMarkers([]);
+      } catch (_) {}
+      $("status").textContent = `загрузка ${state.tf}…`;
+    }
+    function syncUrl() {
+      const q = new URLSearchParams({ ticker:state.ticker, tf:state.tf, day:$("day").value, history:state.history, view:state.view, chart:state.chartMode });
+      history.replaceState(null, "", "?" + q.toString());
+    }
+    function updateSym() { $("symLabel").textContent = state.ticker; $("symName").textContent = state.name; }
+    function openOptWin() {
+      state.view = "options";
+      $("optWin").classList.add("open");
+      syncUrl();
+      loadOptions().catch(showErr);
+      requestAnimationFrame(() => { if (opt.last) drawPayoff(opt.last); else drawPayoff(null); });
+    }
+    function closeOptWin() {
+      $("optWin").classList.remove("open");
+      if (state.view === "options") {
+        state.view = "chart";
+        syncUrl();
+        relayoutCharts();
+      }
+    }
+    function setMode(view) {
+      if (view === "crisis") { openCrisis(); return; }
+      if (view === "options") openOptWin();
+      else closeOptWin();
+    }
+    function nFmt(n) {
+      if (n == null || n === "") return "—";
+      const x = Number(n);
+      if (!Number.isFinite(x)) return "—";
+      return x.toLocaleString("ru-RU");
+    }
+    function signed(n) {
+      if (n == null || n === "") return "—";
+      const x = Number(n);
+      if (!Number.isFinite(x)) return "—";
+      const s = x > 0 ? "+" : "";
+      return s + x.toLocaleString("ru-RU");
+    }
+    function clsSign(n) {
+      const x = Number(n);
+      if (!Number.isFinite(x) || x === 0) return "";
+      return x > 0 ? "cr-pos" : "cr-neg";
+    }
+    function openCrisis() {
+      closeOptWin();
+      state.view = "crisis";
+      state.moreOn = true;
+      applyChrome();
+      $("view-chart").classList.add("hidden");
+      $("view-crisis").classList.remove("hidden");
+      $("openCrisis").classList.add("on");
+      syncUrl();
+      loadCrisis().catch(showErr);
+    }
+    function closeCrisis() {
+      if (state.view !== "crisis") return;
+      state.view = "chart";
+      $("view-crisis").classList.add("hidden");
+      $("view-chart").classList.remove("hidden");
+      $("openCrisis").classList.remove("on");
+      syncUrl();
+      relayoutCharts();
+    }
+    let crChart = null, crFizPct = null, crYurNet = null, crLines = [];
+    function ensureCrisisChart() {
+      if (crChart) return;
+      const el = $("crChart");
+      crChart = LightweightCharts.createChart(el, {
+        layout: { background: { type: "solid", color: "#0a1218" }, textColor: "#8aa0b5", attributionLogo: false },
+        grid: { vertLines: { color: "#18222c" }, horzLines: { color: "#18222c" } },
+        rightPriceScale: { borderColor: "#1c2834", scaleMargins: { top: 0.12, bottom: 0.08 } },
+        leftPriceScale: { visible: true, borderColor: "#1c2834", scaleMargins: { top: 0.12, bottom: 0.08 } },
+        timeScale: { borderColor: "#1c2834", timeVisible: false },
+        crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+        handleScroll: { mouseWheel: true, pressedMouseMove: true },
+        handleScale: { mouseWheel: true, pinch: true },
+      });
+      crFizPct = crChart.addLineSeries({
+        color: "#3dd68c", lineWidth: 2, priceScaleId: "right",
+        title: "ФИЗ %",
+        priceFormat: { type: "custom", formatter: v => v.toFixed(1) + "%" },
+      });
+      crYurNet = crChart.addLineSeries({
+        color: "#fbbf24", lineWidth: 2, priceScaleId: "left",
+        title: "ЮР net",
+        priceFormat: { type: "volume", precision: 0 },
+      });
+      new ResizeObserver(() => {
+        if (!crChart) return;
+        const box = $("crChartWrap").getBoundingClientRect();
+        crChart.applyOptions({ width: Math.max(100, box.width), height: Math.max(180, box.height) });
+      }).observe($("crChartWrap"));
+    }
+    function renderCrisisChart(hist, thresholds) {
+      ensureCrisisChart();
+      const rows = (hist || []).filter(h => h && h.date);
+      const fiz = rows.map(h => ({ time: h.date, value: Number(h.fiz_net_pct_oi) }));
+      const yur = rows.map(h => ({ time: h.date, value: Number(h.yur_net) }));
+      crFizPct.setData(fiz);
+      crYurNet.setData(yur);
+      crLines.forEach(l => { try { crFizPct.removePriceLine(l); } catch (_) {} });
+      crLines = [];
+      const warn = Number((thresholds || {}).fiz_pct_warn ?? 28);
+      const crit = Number((thresholds || {}).fiz_pct_crit ?? 32);
+      crLines.push(crFizPct.createPriceLine({
+        price: warn, color: "#f59e0b", lineWidth: 1, lineStyle: 2,
+        axisLabelVisible: true, title: "warn",
+      }));
+      crLines.push(crFizPct.createPriceLine({
+        price: crit, color: "#ef5350", lineWidth: 1, lineStyle: 2,
+        axisLabelVisible: true, title: "crit",
+      }));
+      const box = $("crChartWrap").getBoundingClientRect();
+      crChart.applyOptions({ width: Math.max(100, box.width), height: Math.max(180, box.height) });
+      crChart.timeScale().fitContent();
+    }
+    function paintCrisisCore(d) {
+      const verd = $("crVerdict");
+      verd.textContent = d.verdict || "—";
+      verd.className = "cr-verdict " + (String(d.verdict||"").startsWith("CRITICAL") ? "crit" : (d.alerts||[]).length ? "warn" : "ok");
+      const s = d.siz6 || {};
+      const chg = s.chg_pct != null ? ` (${signed(s.chg_pct)}%)` : "";
+      const spot = d.spot || {};
+      $("crPx").innerHTML = `SiZ6 <b>${nFmt(s.last || s.settle)}</b>${chg}`
+        + `<div style="font-size:.72rem;color:var(--muted);font-weight:500">spot ${spot.last ?? "—"} · OI ${nFmt(s.oi)} · ΔOI ${signed(s.oi_chg)} · ${s.updated || d.asof || ""}</div>`;
+      const alerts = d.alerts || [];
+      $("crAlerts").innerHTML = alerts.length
+        ? alerts.map(a => `<div class="cr-alert ${a.level}">${a.level === "critical" ? "CRIT" : "WARN"} · ${a.msg}</div>`).join("")
+        : `<div class="cr-note">Алертов нет — режим спокойный относительно порогов 28/32%.</div>`;
+      $("crCheck").innerHTML = (d.checklist || []).map(c =>
+        `<div class="cr-check"><span class="dot ${c.ok ? "ok" : "bad"}"></span><span>${c.label}</span><span class="val">${c.value}</span></div>`
+      ).join("") || "—";
+      const p = d.positions || {};
+      const w5 = d.window5d || {};
+      $("crFut").innerHTML = p.date ? `<div class="cr-kv">
+        <span>дата</span><span>${p.date}</span>
+        <span>OI (sum longs)</span><span>${nFmt(p.oi_total)}</span>
+        <span>нетто ФИЗ</span><span class="${clsSign(p.fiz_net)}">${signed(p.fiz_net)}</span>
+        <span>ФИЗ / OI %</span><span class="${Number(p.fiz_net_pct_oi) >= 28 ? "cr-neg" : ""}">${p.fiz_net_pct_oi}%</span>
+        <span>ФИЗ long / short</span><span>${nFmt(p.fiz_long)} / ${nFmt(p.fiz_short)}</span>
+        <span>ЮР long / short</span><span>${nFmt(p.yur_long)} / ${nFmt(p.yur_short)}</span>
+        <span>нетто ЮР</span><span class="${clsSign(p.yur_net)}">${signed(p.yur_net)}</span>
+        <span>Δ ФИЗ L/S</span><span>${signed(p.d_fiz_long)} / ${signed(p.d_fiz_short)}</span>
+        <span>Δ ЮР L/S</span><span>${signed(p.d_yur_long)} / ${signed(p.d_yur_short)}</span>
+        <span>5д Δ ФИЗ net / %</span><span class="${clsSign(w5.d_fiz_net)}">${signed(w5.d_fiz_net)} / ${signed(w5.d_pct)} п.п.</span>
+      </div>` : "нет данных openpositions";
+      renderCrisisChart(d.history || [], d.thresholds || {});
+      const hist = (d.history || []).slice().reverse();
+      $("crHist").innerHTML = `<table class="cr"><thead><tr>
+        <th class="l">дата</th><th>OI</th><th>ФИЗ net</th><th>ФИЗ%</th><th>ЮР net</th><th>ΔФ L</th><th>ΔФ S</th>
+      </tr></thead><tbody>${hist.map(h => `<tr>
+        <td class="l">${h.date}</td><td>${nFmt(h.oi_total)}</td>
+        <td class="${clsSign(h.fiz_net)}">${signed(h.fiz_net)}</td>
+        <td class="${Number(h.fiz_net_pct_oi) >= 28 ? "cr-neg" : ""}">${h.fiz_net_pct_oi}%</td>
+        <td class="${clsSign(h.yur_net)}">${signed(h.yur_net)}</td>
+        <td>${signed(h.d_fiz_long)}</td><td>${signed(h.d_fiz_short)}</td>
+      </tr>`).join("")}</tbody></table>`;
+    }
+    function paintCrisisOptions(o) {
+      const oc = (o && o.calls) || {}, op = (o && o.puts) || {};
+      $("crOptPos").innerHTML = `<div class="cr-kv">
+        <span>дата</span><span>${(o && o.date) || "—"}</span>
+        <span>Calls OI</span><span>${nFmt(oc.oi_total)}</span>
+        <span>Calls ФИЗ net</span><span class="${clsSign(oc.fiz_net)}">${signed(oc.fiz_net)}</span>
+        <span>Calls ЮР net</span><span class="${clsSign(oc.yur_net)}">${signed(oc.yur_net)}</span>
+        <span>Puts OI</span><span>${nFmt(op.oi_total)}</span>
+        <span>Puts ФИЗ net</span><span class="${clsSign(op.fiz_net)}">${signed(op.fiz_net)}</span>
+        <span>Puts ЮР net</span><span class="${clsSign(op.yur_net)}">${signed(op.yur_net)}</span>
+      </div><p class="read">${(o && o.read) || ""}</p>`;
+    }
+    function paintCrisisBoard(b) {
+      const t = (b && b.totals) || {};
+      const expRows = ((b && b.expiries) || []).slice(0, 8).map(e => {
+        const pw = e.put_wall ? `${e.put_wall.strike} (${nFmt(e.put_wall.oi)})` : "—";
+        const cw = e.call_wall ? `${e.call_wall.strike} (${nFmt(e.call_wall.oi)})` : "—";
+        return `<tr><td class="l">${e.exp}</td><td>${nFmt(e.oi_c)}</td><td>${nFmt(e.oi_p)}</td><td>${e.pcr ?? "—"}</td><td class="${clsSign(e.doi_p)}">${signed(e.doi_p)}</td><td class="l">${pw}</td><td class="l">${cw}</td></tr>`;
+      }).join("");
+      const topDoi = ((b && b.top_doi) || []).map(r =>
+        `<tr><td class="l">${r.type} ${r.strike}</td><td class="l">${r.exp||""}</td><td>${nFmt(r.oi)}</td><td class="${clsSign(r.oichg)}">${signed(r.oichg)}</td><td>${nFmt(r.vol)}</td></tr>`
+      ).join("");
+      $("crBoard").innerHTML = `<div class="cr-kv" style="margin-bottom:.4rem">
+        <span>PCR OI</span><span>${t.pcr_oi ?? "—"}</span>
+        <span>PCR Vol</span><span>${t.pcr_vol ?? "—"}</span>
+        <span>ΔOI C / P</span><span>${signed(t.doi_c)} / <span class="${clsSign(t.doi_p)}">${signed(t.doi_p)}</span></span>
+        <span>flow</span><span>${(b && b.direction) || "—"}</span>
+      </div>
+      <table class="cr"><thead><tr><th class="l">эксп.</th><th>OI C</th><th>OI P</th><th>PCR</th><th>ΔOI P</th><th class="l">put wall</th><th class="l">call wall</th></tr></thead><tbody>${expRows || "<tr><td colspan=7>нет</td></tr>"}</tbody></table>
+      <h3 style="margin:.7rem 0 .3rem;font-size:.78rem;color:var(--muted)">TOP |ΔOI|</h3>
+      <table class="cr"><thead><tr><th class="l">тип</th><th class="l">эксп.</th><th>OI</th><th>ΔOI</th><th>vol</th></tr></thead><tbody>${topDoi || "<tr><td colspan=5>—</td></tr>"}</tbody></table>`;
+    }
+    async function loadCrisis() {
+      $("status").textContent = "кризис · core…";
+      $("crOptPos").innerHTML = `<div class="cr-note">загрузка опционов…</div>`;
+      $("crBoard").innerHTML = `<div class="cr-note">загрузка ROPD…</div>`;
+      const coreRes = await fetch("/api/crisis/core?days=40");
+      if (!coreRes.ok) throw new Error(await coreRes.text());
+      const core = await coreRes.json();
+      paintCrisisCore(core);
+      $("status").textContent = `кризис · ${core.asof || ""} · ${(core.history||[]).length}д · опционы…`;
+      requestAnimationFrame(() => renderCrisisChart(core.history || [], core.thresholds || {}));
+
+      const [optRes, boardRes] = await Promise.all([
+        fetch("/api/crisis/options").catch(() => null),
+        fetch("/api/crisis/board").catch(() => null),
+      ]);
+      if (optRes && optRes.ok) {
+        paintCrisisOptions(await optRes.json());
+      } else {
+        $("crOptPos").innerHTML = `<div class="cr-note">опционы FIZ/YUR временно недоступны (ISS timeout). Core уже на экране.</div>`;
+      }
+      if (boardRes && boardRes.ok) {
+        paintCrisisBoard(await boardRes.json());
+      } else {
+        $("crBoard").innerHTML = `<div class="cr-note">доска ROPD временно недоступна. Обновите позже.</div>`;
+      }
+      const errs = (core.errors || []).length;
+      $("status").textContent = `кризис · ${core.asof || ""} · ISS free · ${(core.history||[]).length}д`
+        + (errs ? ` · partial ${errs}` : "");
+      loadDesk(true).catch(() => {});
+    }
+    function setWallLines(desk) {
+      (state.wallLines || []).forEach(l => { try { candleSeries.removePriceLine(l); } catch (_) {} });
+      state.wallLines = [];
+      const pw = desk?.put_wall, cw = desk?.call_wall;
+      if (pw && pw.strike) {
+        state.wallLines.push(candleSeries.createPriceLine({
+          price: Number(pw.strike), color: "rgba(239,83,80,.7)", lineWidth: 1, lineStyle: 2,
+          axisLabelVisible: true, title: "P " + Math.round(pw.strike),
+        }));
+      }
+      if (cw && cw.strike) {
+        state.wallLines.push(candleSeries.createPriceLine({
+          price: Number(cw.strike), color: "rgba(38,194,129,.7)", lineWidth: 1, lineStyle: 2,
+          axisLabelVisible: true, title: "C " + Math.round(cw.strike),
+        }));
+      }
+    }
+    function renderDesk(d) {
+      state.desk = d;
+      const p = d.positions || {};
+      const s = d.siz6 || {};
+      const spot = d.spot || {};
+      const w5 = d.window5d || {};
+      const verdEl = $("deskVerdict");
+      const v = d.verdict || "—";
+      verdEl.textContent = String(v).startsWith("CRITICAL") ? "CRITICAL" : String(v).startsWith("WARNING") ? "WARNING" : "OK";
+      verdEl.className = "val " + (String(v).startsWith("CRITICAL") ? "crit" : (d.alerts||[]).length ? "warn" : "ok");
+      $("deskAsOf").textContent = (d.partial ? "partial · " : "") + (p.date || d.asof || "");
+      $("deskPx").textContent = nFmt(s.last || s.settle);
+      $("deskPxSub").textContent = `spot ${spot.last ?? "—"} · ${s.chg_pct != null ? signed(s.chg_pct) + "%" : "—"}`;
+      const pct = p.fiz_net_pct_oi;
+      $("deskFizPct").textContent = pct != null ? pct + "%" : "—";
+      $("deskFizPct").className = "val " + (pct >= 32 ? "crit" : pct >= 28 ? "warn" : "ok");
+      $("deskFizSub").textContent = `net ${signed(p.fiz_net)} · OI ${nFmt(p.oi_total)}`;
+      $("deskYur").textContent = signed(p.yur_net);
+      $("deskYur").className = "val " + (p.yur_net > 0 ? "crit" : (Number(p.yur_net) < 0 ? "pos" : ""));
+      $("deskYurSub").textContent = w5.d_fiz_net != null ? `5д ФИЗ ${signed(w5.d_fiz_net)} (${signed(w5.d_pct)}пп)` : "5д —";
+      $("deskPcr").textContent = `${d.pcr_oi ?? "—"} / ${d.pcr_vol ?? "—"}`;
+      $("deskFlow").textContent = d.direction || "flow —";
+      const pw = d.put_wall, cw = d.call_wall;
+      $("deskWalls").textContent = `${pw ? Math.round(pw.strike) : "—"} / ${cw ? Math.round(cw.strike) : "—"}`;
+      $("deskWallSub").textContent = d.near_exp ? `эксп. ${d.near_exp}` : "ближняя эксп.";
+      const o = d.options_fiz_yur || {};
+      const alerts = d.alerts || [];
+      $("deskSide").innerHTML = `
+        <h3>Desk · openpositions</h3>
+        <div class="stat">ФИЗ/OI <b class="${pct >= 28 ? "cr-neg" : ""}">${pct ?? "—"}%</b></div>
+        <div class="stat">ЮР net <b class="${clsSign(p.yur_net)}">${signed(p.yur_net)}</b></div>
+        <div class="stat">PCR ${d.pcr_oi ?? "—"} · vol ${d.pcr_vol ?? "—"}</div>
+        <div class="stat">put ${pw ? Math.round(pw.strike) + " (" + nFmt(pw.oi) + ")" : "—"}</div>
+        <div class="stat">call ${cw ? Math.round(cw.strike) + " (" + nFmt(cw.oi) + ")" : "—"}</div>
+        ${o.read ? `<div class="side-note" style="margin-top:.35rem">${o.read}</div>` : ""}
+        ${alerts.length ? `<h3>Алерты</h3>${alerts.map(a => `<div class="stat">${a.level}: ${a.msg}</div>`).join("")}` : `<div class="side-note" style="margin-top:.35rem">алертов нет</div>`}
+        <div class="side-note" style="margin-top:.4rem"><a class="link" href="#" id="deskOpenCrisis">полный кризисный аудит</a> · O опцион · C кризис</div>`;
+      const link = $("deskOpenCrisis");
+      if (link) link.onclick = (e) => { e.preventDefault(); openCrisis(); };
+      setWallLines(d);
+    }
+    async function loadDesk(force) {
+      if (!force && state.desk && Date.now() - (state._deskAt || 0) < 60000) return state.desk;
+      const res = await fetch("/api/crisis/core?days=24");
+      if (!res.ok) throw new Error("desk core failed");
+      const core = await res.json();
+      let board = null, opt = null;
+      try {
+        const [br, or] = await Promise.all([
+          fetch("/api/crisis/board"),
+          fetch("/api/crisis/options"),
+        ]);
+        if (br.ok) board = await br.json();
+        if (or.ok) opt = await or.json();
+      } catch (_) { /* partial desk ok */ }
+      const near = board?.near_expiry || (board?.expiries || []).find(e => e.put_wall || e.call_wall) || null;
+      const totals = board?.totals || {};
+      const desk = {
+        ...core,
+        options_fiz_yur: opt,
+        pcr_oi: totals.pcr_oi,
+        pcr_vol: totals.pcr_vol,
+        direction: board?.direction,
+        put_wall: near?.put_wall,
+        call_wall: near?.call_wall,
+        near_exp: near?.exp,
+        partial: !!(core.partial || !board || !opt),
+      };
+      state._deskAt = Date.now();
+      renderDesk(desk);
+      return desk;
+    }
+    function setChartMode(mode) {
+      state.chartMode = mode || "cluster";
+      document.querySelectorAll("#chartModes .tab").forEach(b => b.classList.toggle("active", b.dataset.chart === state.chartMode));
+      const volTop = state.chartMode === "volume" ? 0.58 : state.chartMode === "delta" ? 0.62 : 0.8;
+      volSeries.priceScale().applyOptions({ scaleMargins:{ top: volTop, bottom: 0 } });
+      state.layersOn.clusters = state.chartMode === "cluster" || state.chartMode === "bidask";
+      if (state.data) {
+        applyVolColors();
+        candleSeries.setMarkers(markers());
+      }
+      setBboLines(state.live);
+      syncUrl();
+    }
+    function fmt(n){ return n==null||n==="" ? "—" : Number(n).toLocaleString("ru-RU"); }
+    function fmtPx(n){
+      if (n==null || n==="") return "—";
+      const x = Number(n);
+      if (!Number.isFinite(x)) return "—";
+      if (Math.abs(x) >= 1000) return Math.round(x).toLocaleString("ru-RU");
+      return x.toLocaleString("ru-RU", { maximumFractionDigits: 4 });
+    }
+    function showErr(e){ $("status").textContent = e.message || String(e); }
+
+    const opt = { seriesCode: null, board: null, legs: [], last: null, short: false, geom: null };
+    function money(n) {
+      if (n==null || n==="") return "—";
+      const a = Math.abs(Number(n));
+      const sign = n<0?"−": n>0?"+":"";
+      if (a >= 1e6) return sign + (a/1e6).toFixed(2) + " млн";
+      if (a >= 1e3) return sign + (a/1e3).toFixed(1) + " тыс";
+      return sign + Math.round(a).toLocaleString("ru-RU");
+    }
+    function rub(n) {
+      if (n==null || n==="") return "0 ₽";
+      const v = Number(n);
+      const sign = v<0?"−": v>0?"+":"";
+      return sign + Math.round(Math.abs(v)).toLocaleString("ru-RU") + " ₽";
+    }
+    function px(n){ return n==null || n==="" || Number(n)===0 ? "—" : Math.round(Number(n)).toLocaleString("ru-RU"); }
+    function apiErr(data, fallback) {
+      const d = data && data.detail;
+      if (typeof d === "string") return d;
+      if (Array.isArray(d)) return d.map(x => x.msg || JSON.stringify(x)).join("; ");
+      return fallback;
+    }
+    async function loadOptions() {
+      restoreOpt();
+      $("status").textContent = "опционы…";
+      const ser = await (await fetch(`/api/options/${encodeURIComponent(state.ticker)}/series`)).json();
+      if (ser.error || !(ser.series||[]).length) {
+        $("optSeries").innerHTML = "";
+        $("optChain").querySelector("tbody").innerHTML = `<tr><td colspan="11">Нет опционов на ${state.ticker}</td></tr>`;
+        $("optChain").querySelector("thead").innerHTML = "";
+        $("optUnder").textContent = state.ticker;
+        $("status").textContent = `нет опционов на ${state.ticker}`;
+        drawPayoff(null);
+        return;
+      }
+      if (!opt.seriesCode || !ser.series.some(s => s.code === opt.seriesCode)) {
+        opt.seriesCode = ser.nearest?.code || ser.series[0].code;
+      }
+      $("optSeries").innerHTML = ser.series.map(s => {
+        const kind = s.type === "W" ? "нед." : s.type === "M" ? "мес." : (s.type || "");
+        return `<option value="${s.code}" ${s.code===opt.seriesCode?"selected":""}>${s.expiration} ${kind} · ${s.futures_code||""}</option>`;
+      }).join("");
+      await loadBoard();
+    }
+    async function loadBoard() {
+      const res = await fetch(`/api/options/${encodeURIComponent(state.ticker)}/board?series=${encodeURIComponent(opt.seriesCode||"")}&rows=16`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(apiErr(data, res.statusText));
+      opt.board = data;
+      $("optUnder").textContent = `${state.ticker} ${fmt(data.underlying)}`;
+      $("optLoaded").textContent = state.data
+        ? `Загружено: ${(state.data.candles||[]).length} баров, ${(state.data.levels||[]).length} уровней`
+        : "";
+      renderChain();
+      $("status").textContent = `${data.futures_code} · эксп. ${data.expiration} · ${fmt(data.underlying)}`;
+      if (opt.legs.length) await recalcConstruction();
+      else drawPayoff(null);
+    }
+    function optIv(row) {
+      const v = Number(row?.volatility);
+      if (!Number.isFinite(v) || v <= 0) return "—";
+      const pct = v > 1.5 ? v : v * 100;
+      return pct.toFixed(1);
+    }
+    function optDelta(row) {
+      const v = Number(row?.delta);
+      if (!Number.isFinite(v)) return "—";
+      return v.toFixed(2);
+    }
+    function optOi(row) {
+      const v = Number(row?.openposition);
+      if (!Number.isFinite(v) || !v) return "—";
+      return Math.round(v).toLocaleString("ru-RU");
+    }
+    function renderChain() {
+      const rows = opt.board?.rows || [];
+      $("optChain").querySelector("thead").innerHTML =
+        `<tr><th>C bid</th><th>C ask</th><th>IV</th><th>Δ</th><th>OI</th><th>страйк</th><th>OI</th><th>Δ</th><th>IV</th><th>P bid</th><th>P ask</th></tr>`;
+      const tbody = $("optChain").querySelector("tbody");
+      tbody.innerHTML = rows.map(r => {
+        const c = r.call || {}, p = r.put || {};
+        return `<tr class="${r.atm?"atm":""}">
+          <td class="opt-cell bid" data-kind="call" data-secid="${c.secid||""}" data-strike="${r.strike}">${px(c.bid)}</td>
+          <td class="opt-cell ask" data-kind="call" data-secid="${c.secid||""}" data-strike="${r.strike}">${px(c.offer)}</td>
+          <td>${optIv(c)}</td>
+          <td>${optDelta(c)}</td>
+          <td>${optOi(c)}</td>
+          <td class="k">${px(r.strike)}${r.atm?" · ATM":""}</td>
+          <td>${optOi(p)}</td>
+          <td>${optDelta(p)}</td>
+          <td>${optIv(p)}</td>
+          <td class="opt-cell bid" data-kind="put" data-secid="${p.secid||""}" data-strike="${r.strike}">${px(p.bid)}</td>
+          <td class="opt-cell ask" data-kind="put" data-secid="${p.secid||""}" data-strike="${r.strike}">${px(p.offer)}</td>
+        </tr>`;
+      }).join("") || `<tr><td colspan="11">нет страйков</td></tr>`;
+      tbody.querySelectorAll(".opt-cell").forEach(td => { td.onclick = () => addLegFromCell(td); });
+    }
+    function qtyNow() {
+      const q = Math.abs(Number($("optQty").value || 1)) || 1;
+      return opt.short ? -q : q;
+    }
+    function addLegFromCell(td) {
+      if (!td.dataset.secid) return;
+      opt.legs.push({ kind: td.dataset.kind, secid: td.dataset.secid, strike: Number(td.dataset.strike), qty: qtyNow() });
+      renderLegs();
+      recalcConstruction().catch(showErr);
+    }
+    function addFutures() {
+      const code = opt.board?.futures_code;
+      if (!code) return;
+      opt.legs.push({ kind: "futures", secid: code, qty: qtyNow(), entry: opt.board.underlying });
+      renderLegs();
+      recalcConstruction().catch(showErr);
+    }
+    async function applyReelPreset() {
+      if (!opt.board) await loadOptions();
+      const rows = opt.board?.rows || [];
+      const atm = rows.find(r => r.atm) || rows[Math.floor(rows.length/2)];
+      if (!atm?.put?.secid) throw new Error("нет ATM пута в доске");
+      opt.legs = [
+        { kind: "put", secid: atm.put.secid, strike: atm.strike, qty: 200 },
+        { kind: "futures", secid: opt.board.futures_code, qty: 100, entry: opt.board.underlying },
+      ];
+      renderLegs();
+      await recalcConstruction();
+    }
+    function renderLegs() {
+      const details = opt.last?.legs || [];
+      const src = opt.legs.map((l, i) => ({ ...l, ...(details[i] || {}) }));
+      if (!src.length) {
+        $("optLegs").innerHTML = "<div class='stat'>пресет +200 пут +100 фьюч. или открой доску</div>";
+        return;
+      }
+      $("optLegs").innerHTML = src.map((l, i) => {
+        const title = l.label || `${px(l.strike)||""} ${l.kind||""} ${l.qty>0?"+":""}${l.qty} (${l.action||""})`;
+        const extra = l.kind === "futures"
+          ? `вход ${px(l.entry)} · тек. ${px(opt.board?.underlying)} · результат ${rub(l.result)}`
+          : `премия ${rub(l.premium && l.qty ? l.premium/Math.abs(l.qty) : l.premium)} · внутр. ${px(l.intrinsic_one)} · тек. (внутр.) ${px(l.intrinsic_one)} · врем. ${px(l.time_value && l.qty ? l.time_value/Math.abs(l.qty) : l.time_value)} · результат ${rub(l.result)}${l.expiration?` · ${l.expiration}`:""}`;
+        return `<div class="leg">
+          <span class="grow"><b>${title}</b><div class="sub">${extra}</div></span>
+          <button data-act="close" data-i="${i}">закрыть</button>
+          <button data-act="del" data-i="${i}">удалить</button>
+        </div>`;
+      }).join("");
+      $("optLegs").querySelectorAll("button").forEach(btn => {
+        btn.onclick = () => {
+          const i = Number(btn.dataset.i);
+          if (btn.dataset.act === "close" && opt.legs[i]) {
+            const q = opt.legs[i].qty;
+            const step = q > 0 ? -1 : 1;
+            if (Math.abs(q) <= 1) opt.legs.splice(i, 1);
+            else opt.legs[i] = { ...opt.legs[i], qty: q + step };
+          } else {
+            opt.legs.splice(i, 1);
+          }
+          if (opt.legs.length) recalcConstruction().catch(showErr);
+          else { opt.last = null; $("optStats").innerHTML = ""; drawPayoff(null); setOptionLines(); renderLegs(); }
+        };
+      });
+    }
+    async function recalcConstruction() {
+      const res = await fetch(`/api/options/${encodeURIComponent(state.ticker)}/construction`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ series: opt.seriesCode, legs: opt.legs, points: 161 }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(apiErr(data, res.statusText));
+      opt.last = data;
+      persistOpt();
+      if (data.legs) {
+        opt.legs = data.legs.map(l => ({
+          kind: l.kind, qty: l.qty, secid: l.secid, strike: l.strike, entry: l.entry, iv: l.iv,
+        }));
+        renderLegs();
+      }
+      renderOptStats(data);
+      drawPayoff(data);
+      setOptionLines();
+    }
+    function renderOptStats(d) {
+      const a = d.at_spot || {};
+      const u = d.underlying;
+      $("optStats").innerHTML = `
+        <div class="row">Σ премия (открытые ноги): ${rub(a.premium)} ${a.premium_side||""}</div>
+        <div class="row">Σ внутренняя стоимость: ${rub(a.intrinsic)} — результат по внутренней ${rub(a.intrinsic_result)}</div>
+        <div class="row">Текущий результат (Black-76): <span class="c">${rub(a.pnl_now)}</span></div>
+        <div class="row">Греки: Δ ${a.delta ?? "—"} · ν ${a.vega ?? "—"} · Θ ${a.theta ?? "—"} · Γ ${a.gamma ?? "—"}</div>
+        <div class="row">Реализовано (закрытые части): ${rub(a.realized)}</div>
+        <div class="total">Итог: ${rub(a.total)}</div>
+        <div class="note">Цена фьючерса: ${px(u)}. Итог = текущий результат по остатку позиций + реализованное по закрытым частям. График: синяя — на момент экспирации, красная — сейчас (Black-76).</div>`;
+    }
+    function drawPayoff(d) {
+      const canvas = $("payoff");
+      if (!canvas) return;
+      const wrap = canvas.parentElement;
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(wrap.clientWidth || 0, 200);
+      const h = Math.max(wrap.clientHeight || 0, 280);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      canvas.style.width = w + "px";
+      canvas.style.height = h + "px";
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = "#0c141c";
+      ctx.fillRect(0, 0, w, h);
+      if (!d || !d.spots || !d.spots.length) {
+        ctx.fillStyle = "#8aa0b5";
+        ctx.font = "13px system-ui";
+        ctx.fillText("Собери ноги — появится график P&L", 24, h / 2);
+        opt.geom = null;
+        return;
+      }
+      const pad = { l: 58, r: 14, t: 18, b: 32 };
+      const spots = d.spots, expiry = d.expiry, current = d.current;
+      const ymin = Math.min(0, ...expiry, ...current);
+      const ymax = Math.max(0, ...expiry, ...current);
+      const ypad = (ymax - ymin) * 0.08 || 1;
+      const y0 = ymin - ypad, y1 = ymax + ypad;
+      const lastSpot = spots[spots.length - 1];
+      const xOf = s => pad.l + (s - spots[0]) / (lastSpot - spots[0]) * (w - pad.l - pad.r);
+      const yOf = v => pad.t + (1 - (v - y0) / (y1 - y0)) * (h - pad.t - pad.b);
+      ctx.beginPath();
+      ctx.moveTo(xOf(spots[0]), yOf(0));
+      expiry.forEach((v, i) => ctx.lineTo(xOf(spots[i]), yOf(v)));
+      ctx.lineTo(xOf(lastSpot), yOf(0));
+      ctx.closePath();
+      const g = ctx.createLinearGradient(0, yOf(y1), 0, yOf(y0));
+      const zero = (y1) / (y1 - y0);
+      g.addColorStop(0, "rgba(61,214,140,.38)");
+      g.addColorStop(Math.min(1, Math.max(0, zero)), "rgba(61,214,140,.04)");
+      g.addColorStop(Math.min(1, Math.max(0, zero)), "rgba(255,107,107,.06)");
+      g.addColorStop(1, "rgba(255,107,107,.4)");
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.strokeStyle = "rgba(231,243,235,.25)";
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(pad.l, yOf(0)); ctx.lineTo(w - pad.r, yOf(0)); ctx.stroke();
+      if (d.underlying && d.underlying >= spots[0] && d.underlying <= lastSpot) {
+        ctx.strokeStyle = "rgba(125,211,252,.75)";
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.moveTo(xOf(d.underlying), pad.t); ctx.lineTo(xOf(d.underlying), h - pad.b); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      function stroke(vals, color, width) {
+        ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath();
+        vals.forEach((v, i) => i ? ctx.lineTo(xOf(spots[i]), yOf(v)) : ctx.moveTo(xOf(spots[0]), yOf(v)));
+        ctx.stroke();
+      }
+      stroke(current, "#ff5c7a", 2);
+      stroke(expiry, "#7ec8ff", 2.4);
+      ctx.font = "11px ui-monospace,monospace";
+      ctx.fillStyle = "#8aa0b5";
+      ctx.fillText(px(spots[0]), pad.l, h - 10);
+      ctx.fillText(px(lastSpot), w - pad.r - 48, h - 10);
+      ctx.fillText(money(y1), 6, pad.t + 8);
+      ctx.fillText(money(y0), 6, h - pad.b);
+      ctx.fillStyle = "#ff5c7a";
+      ctx.fillText("P&L сейчас", w - 128, pad.t + 12);
+      ctx.fillStyle = "#7ec8ff";
+      ctx.fillText("P&L на момент эксп.", w - 128, pad.t + 26);
+      if (d.underlying && d.underlying >= spots[0] && d.underlying <= lastSpot) {
+        ctx.fillStyle = "#e7f3eb";
+        ctx.fillText("Si " + px(d.underlying), xOf(d.underlying) + 4, pad.t + 12);
+      }
+      opt.geom = { pad, w, h, spots, expiry, current, lastSpot, y0, y1, xOf, yOf };
+    }
+
+    function markers() {
+      if (!state.data) return [];
+      // Как на видео: только Cluster — кружки Ф/Ю; Volume/Delta без кластеров
+      if (state.chartMode === "volume" || state.chartMode === "delta") return [];
+      if (!state.layersOn.clusters) return [];
+      const L = state.data.layers || {};
+      const mln = state.volFilter || 0;
+      const minCtr = mln ? mln * 1000 : 0;
+      // LWC: один маркер на time — берём самый крупный кластер, текст Ф/Ю/ФЮ
+      const byT = new Map();
+      const consider = (m, isYurHint) => {
+        const t = Number(m.time);
+        if (!Number.isFinite(t)) return;
+        const blob = `${m.kind||""} ${m.label||""} ${m.note||""}`;
+        const isShort = /short|шорт/i.test(blob);
+        const isYur = isYurHint != null ? isYurHint
+          : (String(m.kind||"").includes("cluster_u") || /(^|\s)U\b|юр/i.test(blob));
+        if (isYur && !state.showWho.yur) return;
+        if (!isYur && !state.showWho.fiz) return;
+        const ctr = Math.abs(Number(m.contracts) || 0);
+        const acc = Math.abs(Number(m.accounts) || 0);
+        if (minCtr && ctr < minCtr && acc < (isYur ? 12 : 20)) return;
+        const score = ctr * 10 + acc;
+        const prev = byT.get(t);
+        const who = isYur ? "Ю" : "Ф";
+        if (!prev) {
+          byT.set(t, {
+            time: t,
+            position: isShort ? "aboveBar" : "belowBar",
+            color: isYur ? (isShort ? "#ef5350" : "#fbbf24") : (isShort ? "#ef5350" : "#26c281"),
+            shape: "circle",
+            text: who,
+            size: ctr >= 20000 ? 3 : (ctr >= 5000 || score >= 80 ? 2 : 1),
+            _score: score,
+            _who: new Set([who]),
+            _short: isShort,
+          });
+          return;
+        }
+        prev._who.add(who);
+        if (score >= prev._score) {
+          prev._score = score;
+          prev.position = isShort ? "aboveBar" : "belowBar";
+          prev.color = isYur ? (isShort ? "#ef5350" : "#fbbf24") : (isShort ? "#ef5350" : "#26c281");
+          prev.size = Math.max(prev.size, ctr >= 20000 ? 3 : 2);
+          prev._short = isShort;
+        }
+        prev.text = [...prev._who].sort().join("");
+      };
+      for (const m of (L.clusters || [])) consider(m, null);
+      // мелкий поток счетов — только если фильтр 0 или 5 (как на видео при низком пороге)
+      if (!minCtr || minCtr <= 5000) {
+        for (const m of (L.physic_long || [])) consider(m, false);
+        for (const m of (L.physic_short || [])) consider(m, false);
+        for (const m of (L.yur_long || [])) consider(m, true);
+        for (const m of (L.yur_short || [])) consider(m, true);
+      }
+      const out = [...byT.values()].map(m => {
+        delete m._score; delete m._who; delete m._short;
+        return m;
+      });
+      out.sort((a, b) => a.time - b.time);
+      return out;
+    }
+
+    function setOptionLines() {
+      (state.optLines||[]).forEach(l => { try { candleSeries.removePriceLine(l); } catch(e){} });
+      state.optLines = [];
+      const legs = opt.last?.legs || [];
+      for (const l of legs) {
+        if (!l.strike || l.kind === "futures") continue;
+        state.optLines.push(candleSeries.createPriceLine({
+          price: Number(l.strike),
+          color: l.qty >= 0 ? "rgba(61,214,140,.9)" : "rgba(255,107,107,.9)",
+          lineWidth: 1, lineStyle: 0, axisLabelVisible: true,
+          title: l.chart_tag || ((l.kind==="put"?"P":"C") + (l.qty>=0?"+":"") + Math.round(l.qty)),
+        }));
+      }
+    }
+
+    function setLevels(levels) {
+      state.priceLines.forEach(l => { try { candleSeries.removePriceLine(l); } catch(e){} });
+      state.priceLines = [];
+      const top = [...(levels||[])].sort((a,b)=>b.contracts-a.contracts).slice(0,4);
+      for (const lv of top) {
+        const isYur = lv.yur > lv.fiz;
+        if (isYur && !state.showWho.yur) continue;
+        if (!isYur && !state.showWho.fiz) continue;
+        state.priceLines.push(candleSeries.createPriceLine({
+          price: lv.price,
+          color: lv.yur > lv.fiz ? "rgba(251,191,36,.85)" : "rgba(125,211,252,.85)",
+          lineWidth: 1, lineStyle: 2, axisLabelVisible: true,
+          title: lv.yur > lv.fiz ? "Ю" : "Ф",
+        }));
+      }
+      setOptionLines();
+      if (state.desk) setWallLines(state.desk);
+    }
+
+    function renderHistBit(d) {
+      const s = d.strategy || {};
+      const n = s.n ?? (Array.isArray(s.trades) ? s.trades.length : 0);
+      const wr = s.winrate == null ? "—" : Math.round(s.winrate * 100) + "%";
+      const net = s.net || 0;
+      const el = $("histBit");
+      if (!el) return;
+      el.textContent = `история ${n} сд. WR ${wr} net ${net>0?"+":""}${fmt(net)}`;
+      el.title = "Наивный бэктест стреддла конфликта Ф/Ю, не live-сигнал. «Взять» смотрит только текущий конфликт.";
+    }
+
+    function lastCandleHud(c, a) {
+      if (!c && !state.live) { $("ohlc").textContent = "—"; return; }
+      const q = state.live || {};
+      const last = q.last ?? c?.close;
+      const cls = (q.change != null ? q.change >= 0 : (c && c.close >= c.open)) ? "up" : "dn";
+      $("ohlc").className = "px " + cls;
+      $("ohlc").textContent = `${fmtPx(last)}  O ${fmtPx(q.open ?? c?.open)} H ${fmtPx(q.high ?? c?.high)} L ${fmtPx(q.low ?? c?.low)}`;
+    }
+
+    function renderLiveHud(q) {
+      state.live = q;
+      const pill = $("livePill");
+      const sess = q?.session || {};
+      pill.textContent = sess.label || "…";
+      pill.className = "pill " + (sess.state || "");
+      lastCandleHud(state.data?.candles?.slice(-1)[0], state.data?.analysis);
+      const bid = q?.bid, ask = q?.offer;
+      $("bbo").innerHTML = `Bid <b class="bid">${fmtPx(bid)}</b>  Ask <b class="ask">${fmtPx(ask)}</b>  spr ${fmtPx(q?.spread)}`;
+      const bits = [];
+      if (q?.change_pct != null) bits.push(`${q.change_pct>0?"+":""}${Number(q.change_pct).toFixed(2)}%`);
+      if (q?.oi) bits.push("OI " + Math.round(q.oi).toLocaleString("ru-RU"));
+      if (q?.dte != null) bits.push("DTE " + q.dte);
+      if (q?.expiry) bits.push(q.expiry.slice(5));
+      if (q?.basis != null) bits.push("базис " + fmtPx(q.basis));
+      if (q?.initial_margin) bits.push("ГО " + Math.round(q.initial_margin).toLocaleString("ru-RU"));
+      if (q?.updatetime) bits.push(q.updatetime);
+      $("ohlc").title = bits.join(" · ");
+      $("btnBuy").textContent = "Купить " + fmtPx(ask);
+      $("btnSell").textContent = "Продать " + fmtPx(bid);
+      setBboLines(q);
+    }
+
+    function setBboLines(q) {
+      const show = state.chartMode === "bidask";
+      const mk = (line, price, color, title) => {
+        if (!price) {
+          if (line) { try { candleSeries.removePriceLine(line); } catch(e){} }
+          return null;
+        }
+        if (!line) {
+          return candleSeries.createPriceLine({
+            price, color, lineWidth: 1, lineStyle: 3, axisLabelVisible: show, title,
+          });
+        }
+        try {
+          line.applyOptions({ price, axisLabelVisible: show });
+          return line;
+        } catch (e) {
+          return candleSeries.createPriceLine({
+            price, color, lineWidth: 1, lineStyle: 3, axisLabelVisible: show, title,
+          });
+        }
+      };
+      state.bidLine = mk(state.bidLine, q?.bid, "rgba(38,194,129,.85)", "Bid");
+      state.askLine = mk(state.askLine, q?.offer, "rgba(239,83,80,.85)", "Ask");
+    }
+
+    function applyLiveBar(bar) {
+      if (!bar || !bar.time || !state.data?.candles?.length) return;
+      // Live bars only when chart ends on the live trade date (now default = today).
+      const chartTill = state.data.till_date || state.data.chart_till || state.data.day;
+      const liveDay = state.live?.trade_date || bar.trade_date;
+      if (chartTill && liveDay && String(chartTill) !== String(liveDay)) return;
+      if (state.data.timeframe && state.tf && String(state.data.timeframe) !== String(state.tf)) return;
+      const candles = state.data.candles;
+      const last = candles[candles.length - 1];
+      const t = Number(bar.time);
+      const next = { time: t, open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume || 0 };
+      if (Number(last.time) === t) {
+        last.high = Math.max(Number(last.high), next.high);
+        last.low = Math.min(Number(last.low), next.low);
+        last.close = next.close;
+        if (next.volume) last.volume = next.volume;
+        candleSeries.update({ time: t, open: last.open, high: last.high, low: last.low, close: last.close });
+      } else if (t > Number(last.time)) {
+        candles.push(next);
+        candleSeries.update({ time: t, open: next.open, high: next.high, low: next.low, close: next.close });
+        aligned.close.set(t, next.close);
+      } else {
+        return;
+      }
+      aligned.close.set(t, candles[candles.length-1].close);
+      const c = candles[candles.length-1];
+      const color = c.close>=c.open ? "rgba(38,166,154,.28)" : "rgba(239,83,80,.28)";
+      if (state.chartMode !== "delta") volSeries.update({ time: t, value: c.volume || 1, color });
+    }
+
+    async function pollLive() {
+      try {
+        const res = await fetch(`/api/live/${encodeURIComponent(state.ticker)}?tf=${state.tf}`);
+        const q = await res.json();
+        if (!res.ok) throw new Error(q.detail || res.statusText);
+        renderLiveHud(q);
+        applyLiveBar(q.bar);
+        const thr = state.data?.cluster_threshold;
+        const liveBit = `${q.secid} · ${q.session?.label || "ISS"} ${q.updatetime || ""}`.trim();
+        const noDelta = state.chartMode === "delta" && !(state.data?.series?.delta || []).length;
+        if (state.data) {
+          $("status").textContent = liveBit + (thr ? ` · F/U от ${Number(thr).toLocaleString("ru-RU")}` : "") + (noDelta ? " · Delta: нет tradestats" : "");
+        } else $("status").textContent = liveBit + (noDelta ? " · Delta: нет tradestats" : "");
+        if ($("optWin").classList.contains("open") && opt.legs.length) maybeRecalcOpt(q);
+      } catch (e) {
+        $("livePill").textContent = "нет тика";
+        $("livePill").className = "pill closed";
+      }
+    }
+    function startLive() {
+      stopLive();
+      pollLive();
+      state.liveTimer = setInterval(pollLive, 2000);
+      pollSignal();
+      state.signalTimer = setInterval(pollSignal, 8000);
+    }
+    function stopLive() {
+      if (state.liveTimer) clearInterval(state.liveTimer);
+      if (state.signalTimer) clearInterval(state.signalTimer);
+      state.liveTimer = state.signalTimer = null;
+    }
+    function mergeLiveMarker(sig) {
+      if (!state.data) return;
+      state.data.layers = state.data.layers || {};
+      const clusters = state.data.layers.clusters = state.data.layers.clusters || [];
+      const kept = clusters.filter(m => !m._live);
+      if (sig?.marker && sig.marker.time != null) {
+        kept.push({ ...sig.marker, _live: true });
+      }
+      state.data.layers.clusters = kept;
+      candleSeries.setMarkers(markers());
+    }
+    function renderSignalBadge(sig) {
+      state.signal = sig;
+      const el = $("sigBadge");
+      const take = $("takeSignal");
+      const why = $("sigWhy");
+      if (!el) return;
+      let cls = "wait", text = "конфликт …";
+      if (!sig || !sig.ok) { cls = "wait"; text = "нет ФУТОИ"; }
+      else if (!sig.in_session) { cls = "wait"; text = "вне сессии"; }
+      else if (sig.can_take && sig.direction === "short") { cls = "short"; text = "шорт · взять"; }
+      else if (sig.can_take && sig.direction === "long") { cls = "long"; text = "лонг · взять"; }
+      else if (sig.conflict) { cls = "weak"; text = "слабый конфликт"; }
+      else { cls = "wait"; text = sig.title || "нет конфликта"; }
+      if (sig && sig.score != null) text += " " + Math.round(Number(sig.score));
+      el.className = "sig " + cls;
+      el.textContent = text;
+      if (why) why.textContent = sig?.reason || "";
+      if (take) take.disabled = !sig?.can_take;
+    }
+    async function pollSignal() {
+      try {
+        const res = await fetch(`/api/futoi/live/${encodeURIComponent(state.ticker)}?tf=${state.tf}`);
+        const sig = await res.json();
+        if (!res.ok) throw new Error(sig.detail || res.statusText);
+        renderSignalBadge(sig);
+        mergeLiveMarker(sig);
+      } catch (e) {
+        renderSignalBadge({ ok: false, can_take: false, reason: e.message || "нет ФУТОИ" });
+      }
+      refreshPaper().catch(() => {});
+      if ($("journal")?.classList.contains("open")) renderJournal().catch(() => {});
+    }
+    async function refreshPaper() {
+      const res = await fetch("/api/paper");
+      const data = await res.json();
+      if (!res.ok) return;
+      state.paper = data;
+      const pos = (data.positions || []).find(p => p.ticker === state.ticker || p.secid === state.data?.secid);
+      if (!pos) {
+        $("posLine").textContent = `нет позиции · Σ ${fmtPx(data.equity)} ₽`;
+        return;
+      }
+      const side = pos.qty > 0 ? "лонг" : "шорт";
+      const cls = (pos.upnl || 0) >= 0 ? "up" : "dn";
+      $("posLine").innerHTML = `${side} ${Math.abs(pos.qty)} @ ${fmtPx(pos.avg)} · <span class="${cls}">${pos.upnl>=0?"+":""}${fmtPx(pos.upnl)} ₽</span> · GO ${fmtPx(pos.go)}`;
+    }
+    async function paperOrder(side) {
+      const qty = Math.max(1, Math.round(Number($("lotQty").value || 1)));
+      const res = await fetch("/api/paper/order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ticker: state.ticker, secid: state.data?.secid, side, qty }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(apiErr(data, res.statusText));
+      state.paper = data;
+      $("status").textContent = data.fill
+        ? `paper ${data.fill.side==="buy"?"покупка":"продажа"} ${data.fill.qty} @ ${fmtPx(data.fill.price)}`
+        : (data.note || "paper");
+      await refreshPaper();
+      await renderJournal();
+    }
+    async function paperClose() {
+      const res = await fetch(`/api/paper/close?ticker=${encodeURIComponent(state.ticker)}`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(apiErr(data, res.statusText));
+      state.paper = data;
+      await refreshPaper();
+      await renderJournal();
+    }
+    async function renderJournal() {
+      const sigEl = $("sigLog"), fillEl = $("fillLog");
+      if (!sigEl || !fillEl) return;
+      try {
+        const [sigRes, paper] = await Promise.all([
+          fetch("/api/signals").then(r => r.json()),
+          state.paper ? Promise.resolve(state.paper) : fetch("/api/paper").then(r => r.json()),
+        ]);
+        if (paper && !state.paper) state.paper = paper;
+        const ideas = (sigRes.ideas || []).slice().reverse();
+        sigEl.innerHTML = ideas.slice(0, 16).map(i => {
+          const t = String(i.ts || "").replace("T", " ").slice(0, 16);
+          return `<div class="row">${t} ${i.ticker || ""} ${i.title || ""} · ${i.score ?? "—"}</div>`;
+        }).join("") || "пока пусто";
+        const fills = ((paper && paper.fills) || []).slice().reverse();
+        fillEl.innerHTML = fills.slice(0, 16).map(f => {
+          const t = String(f.ts || "").replace("T", " ").slice(0, 16);
+          return `<div class="row">${t} ${f.side} ${f.qty} ${f.secid || f.ticker} @ ${fmtPx(f.price)}</div>`;
+        }).join("") || "пока пусто";
+      } catch (e) { /* journal optional */ }
+    }
+    function persistOpt() {
+      try { localStorage.setItem("opt:"+state.ticker, JSON.stringify({ series: opt.seriesCode, legs: opt.legs })); } catch(e){}
+    }
+    function restoreOpt() {
+      try {
+        const raw = localStorage.getItem("opt:"+state.ticker);
+        if (!raw) return;
+        const o = JSON.parse(raw);
+        if (o.series) opt.seriesCode = o.series;
+        if (Array.isArray(o.legs)) opt.legs = o.legs;
+      } catch(e){}
+    }
+    let lastOptSpot = null, lastOptAt = 0;
+    function maybeRecalcOpt(q) {
+      const now = Date.now();
+      if (now - lastOptAt < 3000) return;
+      if (q?.last == null) return;
+      lastOptAt = now;
+      lastOptSpot = q.last;
+      recalcConstruction().catch(() => {});
+    }
+    function atmPutIv(row) {
+      const v = Number(row?.volatility);
+      if (!Number.isFinite(v) || v <= 0) return null;
+      return v > 1.5 ? v : v * 100;
+    }
+    async function takeSignal() {
+      const sig = state.signal;
+      if (!sig?.can_take) throw new Error(sig?.reason || "сигнал нельзя взять — нет сильного конфликта в сессии");
+      if (!opt.board) await loadOptions();
+      const rows = opt.board?.rows || [];
+      const atm = rows.find(r => r.atm) || rows[Math.floor(rows.length/2)];
+      if (!atm?.put?.secid) throw new Error("нет ATM пута — открой калькулятор");
+      const iv = atmPutIv(atm.put);
+      opt.legs = [
+        { kind: "put", secid: atm.put.secid, strike: atm.strike, qty: 2, iv: iv || undefined },
+        { kind: "futures", secid: opt.board.futures_code, qty: 1, entry: state.live?.last || opt.board.underlying },
+      ];
+      persistOpt();
+      openOptWin();
+      await recalcConstruction();
+      const debit = opt.last?.at_spot?.premium;
+      const res = await fetch("/api/signals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ticker: state.ticker,
+          score: sig.score,
+          structure: sig.structure,
+          title: sig.title,
+          last: state.live?.last,
+          iv,
+          debit,
+          reason: sig.reason,
+          legs: opt.legs,
+          underlying: opt.board?.underlying,
+          expiration: opt.board?.expiration,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(apiErr(data, res.statusText));
+      $("journal").classList.add("open");
+      $("togJournal").classList.add("on");
+      await renderJournal();
+    }
+
+    function renderMeta(d) {
+      const a=d.analysis||{}, f=d.daily?.fiz||{}, y=d.daily?.yur||{}, s=d.futoi_snapshot||{}, bt=d.backtest||{};
+      const wr = bt.winrate==null ? "" : `, прибыльных ${Math.round(bt.winrate*100)}%`;
+      $("meta").innerHTML = `
+        <div class="brief ${a.direction||"wait"}">
+          <b>${a.direction_label||"—"}</b>
+          <div>${a.setup||""} · конфликт ${a.score??"—"}</div>
+          ${a.action ? `<div class="side-note">${a.action}</div>` : ""}
+        </div>
+        <div class="stat">юрики net ${fmt(s.yur_net ?? y.net)}</div>
+        <div class="stat">физики net ${fmt(s.fiz_net ?? f.net)}</div>
+        <div class="block"><h3>Уровни</h3>
+          ${(d.levels||[]).slice(0,4).map(l=>`<div class="stat">${fmt(l.price)} · ${l.yur>l.fiz?"юр":"физ"}</div>`).join("") || "<div class='stat'>—</div>"}
+        </div>
+        ${(a.points||[]).length ? `<div class="block"><h3>Идея</h3><ul class="points">${a.points.map(p=>`<li>${p}</li>`).join("")}</ul></div>` : ""}
+        ${bt.trades ? `<div class="block"><h3>Против толпы</h3><div class="stat">${bt.trades} входов${wr}<br>${fmt(bt.net)} пунктов</div></div>` : ""}`;
+      const b=$("banner");
+      if (d.banner){
+        b.innerHTML = `${d.banner} · <a class="link" href="#" id="bannerCrisis">открыть график позиций (Кризис, free ISS)</a>`;
+        b.classList.add("show");
+        const a = $("bannerCrisis");
+        if (a) a.onclick = (e) => { e.preventDefault(); openCrisis(); };
+      } else b.classList.remove("show");
+    }
+
+    async function load() {
+      syncUrl(); updateSym();
+      state.history = $("history").value;
+      const reqTf = state.tf;
+      const reqTicker = state.ticker;
+      const reqDay = $("day").value;
+      const seq = ++state.loadSeq;
+      if (state.loadAbort) {
+        try { state.loadAbort.abort(); } catch (_) {}
+      }
+      state.loadAbort = new AbortController();
+      state.loading = true;
+      renderTf();
+      $("status").textContent = `загрузка ${reqTf}…`;
+      $("load").disabled = true;
+      stopLive();
+      const daysParam = state.history==="auto" ? "" : `&days=${state.history}`;
+      try {
+        const res = await fetch(
+          `/api/terminal/${encodeURIComponent(reqTicker)}?day=${reqDay}&tf=${encodeURIComponent(reqTf)}${daysParam}`,
+          { signal: state.loadAbort.signal }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (seq !== state.loadSeq) return; // stale response — newer TF already requested
+        if (!res.ok) throw new Error(data.detail || res.statusText || `HTTP ${res.status}`);
+        if (data.timeframe && String(data.timeframe) !== String(reqTf)) {
+          throw new Error(`сервер вернул ТФ ${data.timeframe}, ждали ${reqTf}`);
+        }
+        state.data = data;
+        const candles = [];
+        const seenT = new Set();
+        for (const c of data.candles || []) {
+          const t = Number(c.time);
+          if (!Number.isFinite(t) || seenT.has(t)) continue;
+          seenT.add(t);
+          candles.push({ time:t, open:c.open, high:c.high, low:c.low, close:c.close, volume:c.volume||0 });
+        }
+        candles.sort((a,b) => a.time - b.time);
+        candleTimes = candles.map(c => c.time);
+        const fizAligned = alignToCandles(candles, data.series?.fiz_net);
+        const yurAligned = alignToCandles(candles, data.series?.yur_net);
+        const dltAligned = alignToCandles(candles, data.series?.delta);
+        const fizPlot = rebase(fizAligned);
+        const yurPlot = rebase(yurAligned);
+        aligned.close = new Map(candles.map(c => [Number(c.time), c.close]));
+        aligned.fiz = new Map(fizAligned.map(p => [p.time, p.value]));
+        aligned.yur = new Map(yurAligned.map(p => [p.time, p.value]));
+        aligned.fizPlot = new Map(fizPlot.map(p => [p.time, p.value]));
+        aligned.yurPlot = new Map(yurPlot.map(p => [p.time, p.value]));
+        aligned.delta = new Map(dltAligned.map(p => [p.time, p.value]));
+        // Replace series atomically so TF switch visibly rebuilds (как смена 5m→15m на видео)
+        candleSeries.setData([]);
+        candleSeries.setMarkers([]);
+        candleSeries.setData(candles.map(c=>({time:c.time,open:c.open,high:c.high,low:c.low,close:c.close})));
+        state.bidLine = state.askLine = null;
+        state.priceLines = [];
+        state.wallLines = [];
+        applyVolColors();
+        candleSeries.setMarkers(markers());
+        setLevels(data.levels);
+        fizNet.setData(fizPlot);
+        yurNet.setData(yurPlot);
+        deltaSer.setData(dltAligned.map(p=>({time:p.time,value:p.value,color:p.value>=0?"rgba(38,166,154,.75)":"rgba(239,83,80,.75)"})));
+        flowGuide.setData(dltAligned.map(p=>({time:p.time,value:0})));
+        const lastF = fizAligned.length ? fizAligned[fizAligned.length - 1].value : null;
+        const lastY = yurAligned.length ? yurAligned[yurAligned.length - 1].value : null;
+        $("netPaneLabel").textContent = `нетто Δ · физ ${fmt(lastF)} / юр ${fmt(lastY)}`;
+        lastCandleHud(candles.slice(-1)[0], data.analysis);
+        if (data.live) renderLiveHud(data.live);
+        renderMeta(data);
+        renderHistBit(data);
+        if (state.dockOn) loadDesk(true).catch(() => {});
+        relayoutCharts();
+        requestAnimationFrame(() => { showRecent(); relayoutCharts(); });
+        startLive();
+        const thr = data.cluster_threshold;
+        const noDelta = state.chartMode === "delta" && !(data.series?.delta || []).length;
+        const barSec = candles.length >= 2 ? candles[candles.length-1].time - candles[candles.length-2].time : null;
+        $("status").textContent = `${data.secid} · ${data.timeframe_label || reqTf} · ${data.from_date} → ${data.till_date}`
+          + (barSec ? ` · шаг ${barSec>=3600?(barSec/3600)+"ч":(barSec/60)+"м"}` : "")
+          + ` · ${candles.length} бар.`
+          + (thr ? ` · F/U от ${Number(thr).toLocaleString("ru-RU")}` : "")
+          + (noDelta ? " · Delta: нет tradestats" : "");
+      } catch (e) {
+        if (e && e.name === "AbortError") return;
+        if (seq !== state.loadSeq) return;
+        throw e;
+      } finally {
+        if (seq === state.loadSeq) {
+          state.loading = false;
+          $("load").disabled = false;
+          renderTf();
+        }
+      }
+    }
+
+    function applyVolColors() {
+      const candles = (state.data?.candles || []).map(c => ({ time:Number(c.time), open:c.open, high:c.high, low:c.low, close:c.close, volume:c.volume||0 }));
+      if (state.chartMode === "delta") {
+        if (!(state.data?.series?.delta || []).length) {
+          volSeries.setData(candles.map(c => ({ time:c.time, value: 0, color: "rgba(138,160,181,.15)" })));
+          return;
+        }
+        volSeries.setData(candles.map(c => {
+          const d = aligned.delta.get(Number(c.time)) || 0;
+          return { time:c.time, value: Math.abs(d) || 0, color: d>=0 ? "rgba(38,194,129,.55)" : "rgba(239,83,80,.55)" };
+        }));
+        return;
+      }
+      volSeries.setData(candles.map(c=>({
+        time:c.time, value:c.volume,
+        color:c.close>=c.open?"rgba(38,166,154,.28)":"rgba(239,83,80,.28)"
+      })));
+    }
+
+    function isLiveBar(t) {
+      const last = state.data?.candles?.slice(-1)[0];
+      const liveT = state.live?.bar?.time;
+      const n = Number(t);
+      return n === Number(last?.time) || (liveT != null && n === Number(liveT));
+    }
+    function barTipHtml(t, c) {
+      const dt = new Date((Number(t)||0) * 1000);
+      const stamp = isNaN(dt) ? "" : dt.toISOString().slice(0,16).replace("T"," ");
+      if (state.chartMode === "bidask") {
+        if (!isLiveBar(t)) {
+          return `<h4>BBO только на текущем баре</h4>
+            <div class="stat">Исторический бар ${stamp}. Bid/Ask ISS — снимок сейчас, не котировка этого бара.</div>`;
+        }
+        const q = state.live || {};
+        return `<h4>BBO ${stamp}</h4>
+          <table>
+            <tr><th>Last</th><th>Bid</th><th>Ask</th><th>Spr</th><th>OI</th></tr>
+            <tr>
+              <td>${fmtPx(q.last ?? c?.close)}</td>
+              <td class="f">${fmtPx(q.bid)}</td>
+              <td class="u">${fmtPx(q.offer)}</td>
+              <td>${fmtPx(q.spread)}</td>
+              <td>${fmt(q.oi)}</td>
+            </tr>
+          </table>
+          <div class="stat">Публичный ISS: лучшие котировки, не L2 стакан.</div>`;
+      }
+      const tl = byTime(state.data?.timeline, t) || {};
+      const fl = tl.physic_long_contracts || 0, fs = tl.physic_short_contracts || 0;
+      const yl = tl.yur_long_contracts || 0, ys = tl.yur_short_contracts || 0;
+      const fla = tl.physic_long_accounts || 0, fsa = tl.physic_short_accounts || 0;
+      const yla = tl.yur_long_accounts || 0, ysa = tl.yur_short_accounts || 0;
+      const dOi = (fl + yl) - (fs + ys);
+      const fizShare = (fl + fs) ? Math.round(fl / Math.max(fl + fs, 1) * 100) : 0;
+      const yurShare = (yl + ys) ? Math.round(yl / Math.max(yl + ys, 1) * 100) : 0;
+      return `<h4>Уровни бара · ${stamp}</h4>
+        <table>
+          <tr><th>Цена</th><th>Σ ΔOI</th><th>Ф L</th><th>Ф S</th><th>Ю L</th><th>Ю S</th><th>Лицо</th></tr>
+          <tr>
+            <td>${fmtPx(c?.close)}</td>
+            <td>${fmt(dOi)}</td>
+            <td class="f">${fmt(fl)}</td><td class="u">${fmt(fs)}</td>
+            <td class="f">${fmt(yl)}</td><td class="u">${fmt(ys)}</td>
+            <td class="who"><span class="face f">Ф</span>${fizShare}% <span class="face u">Ю</span>${yurShare}%</td>
+          </tr>
+        </table>
+        <table>
+          <tr><th></th><th>Bid*</th><th>Ask*</th><th>сч. L</th><th>сч. S</th><th>нетто</th></tr>
+          <tr><td class="who"><span class="face f">Ф</span></td><td class="f">—</td><td class="u">—</td><td>${fmt(fla)}</td><td>${fmt(fsa)}</td><td>${fmt(tl.fiz_net)}</td></tr>
+          <tr><td class="who"><span class="face u">Ю</span></td><td class="f">—</td><td class="u">—</td><td>${fmt(yla)}</td><td>${fmt(ysa)}</td><td>${fmt(tl.yur_net)}</td></tr>
+        </table>
+        <div class="stat">* footprint Bid/Ask у Трубина закрыт · у нас FUTOI Δ · конфликт ${tl.conflict_score ?? "—"}</div>`;
+    }
+
+    function byTime(arr, t){ if(!arr) return null; let best=null; for(const x of arr){ if(x.time<=t) best=x; else break;} return best; }
+    function onCrosshair(source, param) {
+      moveCrosshair(source, param);
+      const el = source === priceChart ? $("chartPrice") : source === netChart ? $("chartNet") : $("chartFlow");
+      const tip = $("barTip");
+      if (param && param.point) placeVLineFromChart(el, param.point);
+      else hideVLine();
+      if (!param || !state.data || source !== priceChart) {
+        if (tip && source === priceChart) tip.classList.remove("show");
+        return;
+      }
+      const t = timeFromParam(param);
+      if (t == null) { if (tip) tip.classList.remove("show"); return; }
+      const c = (state.data.candles||[]).find(x => Number(x.time) === t);
+      if (c) lastCandleHud(c, state.data.analysis);
+      if (tip && param.point && state.chartMode !== "volume" && state.chartMode !== "delta") {
+        tip.innerHTML = barTipHtml(t, c);
+        tip.classList.add("show");
+        const wrap = tip.parentElement.getBoundingClientRect();
+        const left = Math.min(Math.max(8, param.point.x + 14), wrap.width - 340);
+        const top = Math.min(Math.max(8, param.point.y + 18), wrap.height - 110);
+        tip.style.left = left + "px";
+        tip.style.top = top + "px";
+      } else if (tip) tip.classList.remove("show");
+    }
+    priceChart.subscribeCrosshairMove(p => onCrosshair(priceChart, p));
+    netChart.subscribeCrosshairMove(p => onCrosshair(netChart, p));
+    flowChart.subscribeCrosshairMove(p => onCrosshair(flowChart, p));
+
+    async function loadInstruments() {
+      const data = await (await fetch("/api/instruments")).json();
+      state.instruments = data.instruments || [];
+      const cur = state.instruments.find(i=>i.ticker===state.ticker);
+      if (cur) state.name = cur.name;
+      updateSym();
+    }
+    function renderPicker(filter="") {
+      const q = filter.trim().toLowerCase();
+      const items = state.instruments.filter(i => !q || i.ticker.toLowerCase().includes(q) || i.name.toLowerCase().includes(q));
+      $("symList").innerHTML = items.map(i => {
+        const w = state.watch[i.ticker] || {};
+        const tone = w.tone || "";
+        const idea = w.title_ru || "";
+        return `<button class="pick ${tone}${i.ticker===state.ticker?" active":""}" data-ticker="${i.ticker}" data-name="${i.name}">
+          <span class="dot ${tone}"></span>
+          <span><strong>${i.name}</strong> <small>${i.ticker}</small>${idea ? `<span class="idea">${idea}</span>` : ""}</span>
+        </button>`;
+      }).join("");
+      $("symList").querySelectorAll(".pick").forEach(btn => btn.onclick = () => {
+        state.ticker = btn.dataset.ticker; state.name = btn.dataset.name; updateSym(); closePicker();
+        opt.seriesCode = null; opt.legs = []; opt.last = null;
+        load().catch(showErr);
+        if (state.view === "options") loadOptions().catch(showErr);
+      });
+    }
+    function openPicker(){
+      $("overlay").classList.add("open"); $("picker").classList.add("open");
+      $("symSearch").value=""; renderPicker(); $("symSearch").focus();
+      refreshWatch();
+    }
+    function closePicker(){ $("overlay").classList.remove("open"); $("picker").classList.remove("open"); }
+    async function refreshWatch() {
+      try {
+        const data = await (await fetch("/api/watchlist")).json();
+        state.watch = {};
+        for (const i of (data.all || [])) state.watch[i.ticker] = i;
+        if ($("picker").classList.contains("open")) renderPicker($("symSearch").value);
+      } catch (e) { /* picker still works without tones */ }
+    }
+
+    document.querySelectorAll("#chartModes .tab").forEach(btn => {
+      btn.onclick = () => setChartMode(btn.dataset.chart);
+    });
+    $("whoYur").onchange = () => { state.showWho.yur = $("whoYur").checked; candleSeries.setMarkers(markers()); setLevels(state.data?.levels); };
+    $("whoFiz").onchange = () => { state.showWho.fiz = $("whoFiz").checked; candleSeries.setMarkers(markers()); setLevels(state.data?.levels); };
+    function syncVolFilterBtns() {
+      document.querySelectorAll("#volFilters button").forEach(b =>
+        b.classList.toggle("on", Number(b.dataset.mln) === state.volFilter)
+      );
+    }
+    document.querySelectorAll("#volFilters button").forEach(btn => {
+      btn.onclick = () => {
+        const v = Number(btn.dataset.mln);
+        state.volFilter = state.volFilter === v ? 0 : v;
+        syncVolFilterBtns();
+        candleSeries.setMarkers(markers());
+      };
+    });
+    syncVolFilterBtns();
+    $("openPicker").onclick = openPicker;
+    $("overlay").onclick = closePicker;
+    $("symSearch").oninput = e => renderPicker(e.target.value);
+    $("load").onclick = () => load().catch(showErr);
+    $("day").onchange = () => load().catch(showErr);
+    $("history").onchange = () => load().catch(showErr);
+    $("openOpt").onclick = () => { closeCrisis(); openOptWin(); };
+    $("openCrisis").onclick = () => {
+      if (state.view === "crisis") closeCrisis();
+      else openCrisis();
+    };
+    $("togMore").onclick = () => { state.moreOn = !state.moreOn; applyChrome(); relayoutCharts(); };
+    $("togDock").onclick = () => { state.dockOn = !state.dockOn; applyChrome(); relayoutCharts(); };
+    $("togPanes").onclick = () => { state.panesOn = !state.panesOn; applyChrome(); relayoutCharts(); };
+    $("togDesk").onclick = () => {
+      state.deskOn = !state.deskOn;
+      applyChrome();
+      if (state.deskOn) loadDesk(true).catch(() => {});
+      relayoutCharts();
+    };
+    $("togTrade").onclick = () => { state.tradeOn = !state.tradeOn; applyChrome(); relayoutCharts(); };
+    $("crRefresh").onclick = () => loadCrisis().catch(showErr);
+    $("optWinClose").onclick = () => closeOptWin();
+    $("optToggleChain").onclick = () => {
+      $("optWin").classList.toggle("show-chain");
+      $("optToggleChain").classList.toggle("on", $("optWin").classList.contains("show-chain"));
+      if (opt.last) drawPayoff(opt.last);
+    };
+    (function dragOpt() {
+      const win = $("optWin"), head = $("optWinHead");
+      let drag = null;
+      head.addEventListener("mousedown", e => {
+        if (e.target.closest("button")) return;
+        const r = win.getBoundingClientRect();
+        drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+        win.style.transform = "none";
+        win.style.left = r.left + "px";
+        win.style.top = r.top + "px";
+      });
+      document.addEventListener("mousemove", e => {
+        if (!drag) return;
+        win.style.left = Math.max(8, e.clientX - drag.dx) + "px";
+        win.style.top = Math.max(8, e.clientY - drag.dy) + "px";
+      });
+      document.addEventListener("mouseup", () => { drag = null; });
+    })();
+    document.addEventListener("keydown", e => {
+      if (["INPUT","TEXTAREA","SELECT"].includes(e.target.tagName)) return;
+      if (e.key === "Escape") { closeOptWin(); closeCrisis(); return; }
+      if (e.key === "o" || e.key === "O") { closeCrisis(); openOptWin(); return; }
+      if (e.key === "c" || e.key === "C") { if (state.view === "crisis") closeCrisis(); else openCrisis(); return; }
+      if (e.key === "g" || e.key === "G") { closeOptWin(); closeCrisis(); return; }
+      if (e.key === "m" || e.key === "M") { $("togMore").click(); return; }
+      if (e.key==="s" || e.key==="S") { openPicker(); return; }
+      const tf = TIMEFRAMES.find(t => t.key === e.key);
+      if (tf) {
+        state.tf = tf.id;
+        renderTf();
+        clearChartPending();
+        load().catch(showErr);
+      }
+    });
+
+    $("optSeries").onchange = () => { opt.seriesCode = $("optSeries").value; loadBoard().catch(showErr); };
+    $("optShort").onclick = () => {
+      opt.short = !opt.short;
+      $("optShort").classList.toggle("on", opt.short);
+    };
+    $("optAddFut").onclick = () => addFutures();
+    $("optReel").onclick = () => applyReelPreset().catch(showErr);
+    $("optClear").onclick = () => {
+      opt.legs = []; opt.last = null; renderLegs(); $("optStats").innerHTML = ""; drawPayoff(null); setOptionLines(); persistOpt();
+    };
+    $("btnBuy").onclick = () => paperOrder("buy").catch(showErr);
+    $("btnSell").onclick = () => paperOrder("sell").catch(showErr);
+    $("btnFlat").onclick = () => paperClose().catch(showErr);
+    $("takeSignal").onclick = () => takeSignal().catch(showErr);
+    $("togJournal").onclick = () => {
+      $("journal").classList.toggle("open");
+      $("togJournal").classList.toggle("on", $("journal").classList.contains("open"));
+      if ($("journal").classList.contains("open")) renderJournal().catch(() => {});
+    };
+    new ResizeObserver(() => { if (opt.last) drawPayoff(opt.last); }).observe($("payoff").parentElement);
+    $("payoff").addEventListener("mousemove", (e) => {
+      const g = opt.geom, tip = $("payoffTip");
+      if (!g || !tip) return;
+      const r = e.target.getBoundingClientRect();
+      const x = e.clientX - r.left;
+      if (x < g.pad.l || x > g.w - g.pad.r) { tip.classList.remove("show"); return; }
+      const t = (x - g.pad.l) / (g.w - g.pad.l - g.pad.r);
+      const spot = g.spots[0] + t * (g.lastSpot - g.spots[0]);
+      let i = 0;
+      while (i + 1 < g.spots.length && g.spots[i + 1] < spot) i += 1;
+      const frac = (spot - g.spots[i]) / ((g.spots[i+1]||g.spots[i]) - g.spots[i] || 1);
+      const lerp = (a,b) => a + (b-a)*Math.min(1, Math.max(0, frac));
+      const now = lerp(g.current[i], g.current[Math.min(i+1, g.current.length-1)]);
+      const exp = lerp(g.expiry[i], g.expiry[Math.min(i+1, g.expiry.length-1)]);
+      tip.innerHTML = `<div>${px(spot)}</div><div>сейчас: ${rub(now)}</div><div>эксп.: ${rub(exp)}</div>`;
+      tip.classList.add("show");
+      tip.style.left = Math.min(x + 12, g.w - 140) + "px";
+      tip.style.top = Math.max(8, e.clientY - r.top - 52) + "px";
+    });
+    $("payoff").addEventListener("mouseleave", () => $("payoffTip").classList.remove("show"));
+
+    renderTf();
+    setChartMode(state.chartMode);
+    applyChrome();
+    // URL overrides (default: chart + выводы справа, как просили)
+    if (params.get("desk") === "1") state.deskOn = true;
+    if (params.get("trade") === "1") state.tradeOn = true;
+    if (params.get("dock") === "0") state.dockOn = false;
+    if (params.get("more") === "1") state.moreOn = true;
+    if (params.get("filter")) state.volFilter = Number(params.get("filter")) || 0;
+    applyChrome();
+    syncVolFilterBtns();
+    loadInstruments().then(() => {
+      refreshWatch();
+      return load().then(() => {
+        if (state.dockOn || state.deskOn) loadDesk(true).catch(() => {});
+        if (state.view === "options") openOptWin();
+        else if (state.view === "crisis") {
+          state.moreOn = true;
+          applyChrome();
+          openCrisis();
+        }
+      });
+    }).catch(showErr);
+  </script>
+</body>
+</html>

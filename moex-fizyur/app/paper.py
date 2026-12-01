@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from threading import Lock
+from typing import Any
+
+STORE = Path(__file__).resolve().parent.parent / "data" / "paper.json"
+_LOCK = Lock()
+
+
+DEFAULT_CAPITAL = 1_000_000.0
+
+
+def _empty() -> dict[str, Any]:
+    return {"capital": DEFAULT_CAPITAL, "realized": 0.0, "fees": 0.0, "positions": {}, "fills": []}
+
+
+def load_account() -> dict[str, Any]:
+    with _LOCK:
+        if not STORE.exists():
+            return _empty()
+        try:
+            data = json.loads(STORE.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return _empty()
+        data.setdefault("capital", DEFAULT_CAPITAL)
+        data.setdefault("realized", 0.0)
+        data.setdefault("fees", 0.0)
+        data.setdefault("positions", {})
+        data.setdefault("fills", [])
+        return data
+
+
+def save_account(acc: dict[str, Any]) -> None:
+    with _LOCK:
+        STORE.parent.mkdir(parents=True, exist_ok=True)
+        STORE.write_text(json.dumps(acc, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def go_used(acc: dict[str, Any], marks: dict[str, dict[str, Any]] | None = None) -> float:
+    total = 0.0
+    marks = marks or {}
+    for secid, pos in (acc.get("positions") or {}).items():
+        qty = abs(int(pos.get("qty") or 0))
+        margin = float((marks.get(secid) or {}).get("initial_margin") or pos.get("initial_margin") or 0)
+        total += qty * margin
+    return total
+
+
+def apply_fill(
+    acc: dict[str, Any],
+    *,
+    secid: str,
+    ticker: str,
+    side: str,
+    qty: int,
+    price: float,
+    stepprice: float = 1.0,
+    fee: float = 0.0,
+    initial_margin: float = 0.0,
+) -> dict[str, Any]:
+    qty = abs(int(qty))
+    if qty <= 0 or price <= 0:
+        raise ValueError("нужны qty и цена")
+    side = side.lower().strip()
+    if side not in ("buy", "sell"):
+        raise ValueError("side: buy или sell")
+    signed = qty if side == "buy" else -qty
+    pos = dict(acc.get("positions") or {}).get(secid) or {
+        "secid": secid,
+        "ticker": ticker,
+        "qty": 0,
+        "avg": 0.0,
+        "stepprice": stepprice,
+        "initial_margin": initial_margin,
+    }
+    old = int(pos.get("qty") or 0)
+    avg = float(pos.get("avg") or 0)
+    step = float(pos.get("stepprice") or stepprice or 1) or 1.0
+    realized = 0.0
+    new = old + signed
+    if old == 0 or old * signed > 0:
+        pos["avg"] = (abs(old) * avg + qty * price) / abs(new) if new else 0.0
+        pos["qty"] = new
+    else:
+        close_qty = min(abs(old), qty)
+        direction = 1 if old > 0 else -1
+        realized = direction * close_qty * (price - avg) * step
+        if abs(signed) > abs(old):
+            pos["qty"] = new
+            pos["avg"] = price
+        else:
+            pos["qty"] = new
+            if new == 0:
+                pos["avg"] = 0.0
+    pos["secid"] = secid
+    pos["ticker"] = ticker
+    pos["stepprice"] = step
+    if initial_margin:
+        pos["initial_margin"] = initial_margin
+    positions = dict(acc.get("positions") or {})
+    if int(pos["qty"]) == 0:
+        positions.pop(secid, None)
+    else:
+        positions[secid] = pos
+    fills = list(acc.get("fills") or [])
+    fills.append(
+        {
+            "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "secid": secid,
+            "ticker": ticker,
+            "side": side,
+            "qty": qty,
+            "price": price,
+            "realized": round(realized, 2),
+            "fee": round(fee, 2),
+        }
+    )
+    return {
+        "capital": float(acc.get("capital") or DEFAULT_CAPITAL),
+        "realized": round(float(acc.get("realized") or 0) + realized, 2),
+        "fees": round(float(acc.get("fees") or 0) + fee, 2),
+        "positions": positions,
+        "fills": fills[-80:],
+    }
+
+
+def mark_account(acc: dict[str, Any], marks: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    positions = []
+    unrealized = 0.0
+    for secid, pos in (acc.get("positions") or {}).items():
+        mark = marks.get(secid) or {}
+        last = float(mark.get("last") or 0)
+        qty = int(pos.get("qty") or 0)
+        avg = float(pos.get("avg") or 0)
+        step = float(pos.get("stepprice") or mark.get("stepprice") or 1) or 1.0
+        upnl = qty * (last - avg) * step if last else 0.0
+        unrealized += upnl
+        positions.append(
+            {
+                **pos,
+                "last": last or None,
+                "bid": mark.get("bid"),
+                "offer": mark.get("offer"),
+                "upnl": round(upnl, 2),
+                "upnl_pts": round(qty * (last - avg), 2) if last else 0.0,
+                "go": (abs(qty) * float(mark.get("initial_margin") or pos.get("initial_margin") or 0)) or None,
+            }
+        )
+    capital = float(acc.get("capital") or DEFAULT_CAPITAL)
+    go = go_used(acc, marks)
+    return {
+        "capital": capital,
+        "realized": acc.get("realized") or 0,
+        "fees": acc.get("fees") or 0,
+        "unrealized": round(unrealized, 2),
+        "equity": round(capital + float(acc.get("realized") or 0) + unrealized - float(acc.get("fees") or 0), 2),
+        "go": round(go, 2),
+        "free": round(max(capital - go, 0.0), 2),
+        "positions": positions,
+        "fills": list(acc.get("fills") or [])[-20:],
+        "note": "Бумажная сделка по ISS bid/ask. Это журнал сигнала, заявка на биржу не уходит.",
+    }

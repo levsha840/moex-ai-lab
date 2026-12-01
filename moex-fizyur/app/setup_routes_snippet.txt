@@ -1,0 +1,93 @@
+@app.get("/setup", response_class=HTMLResponse)
+def setup_page() -> str:
+    has = bool(os.getenv("MOEX_LOGIN") or os.getenv("MOEX_ALGOPACK_TOKEN"))
+    return """<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MOEX — настройка</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, system-ui, sans-serif; max-width: 520px; margin: 0 auto;
+      padding: 1rem 1rem 2rem; background: #0e1512; color: #e7f3eb; }
+    h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
+    .card { background: #15201a; border: 1px solid #334; border-radius: 12px; padding: 1rem; margin: 1rem 0; }
+    label { display: block; margin: .75rem 0 .25rem; font-size: .9rem; color: #b8cfc0; }
+    input { display: block; width: 100%; padding: .85rem; font-size: 16px; border-radius: 10px;
+      border: 1px solid #4a5f52; background: #fff; color: #111; -webkit-appearance: none; }
+    input:focus { outline: 2px solid #3dd68c; border-color: #3dd68c; }
+    button { width: 100%; margin-top: 1rem; padding: .9rem; font-size: 16px; font-weight: 700;
+      border: none; border-radius: 10px; background: #3dd68c; color: #062214; cursor: pointer; }
+    .warn { color: #fbbf24; font-size: .88rem; line-height: 1.45; }
+    .ok { color: #3dd68c; }
+    a { color: #7dd3fc; }
+    .hint { font-size: .8rem; color: #89a193; margin-top: .25rem; }
+  </style>
+</head>
+<body>
+  <h1>MOEX FUTOI</h1>
+  <p class="warn">Для cloud лучше только <b>ALGOPACK token</b>. Login/password с Mac работают локально.</p>
+  """ + ("<p class='ok'>✓ Уже есть сохранённые данные</p>" if has else "") + """
+  <div class="card">
+    <h2 style="margin:0 0 .5rem;font-size:1rem">Вариант 1 — Token (рекомендуется)</h2>
+    <form method="post" action="/setup">
+      <input type="hidden" name="mode" value="token">
+      <label>ALGOPACK token</label>
+      <input name="token" type="text" inputmode="text" autocapitalize="off" autocorrect="off"
+        spellcheck="false" placeholder="вставь token с data.moex.com" autocomplete="off">
+      <p class="hint">Скопируй token в личном кабинете data.moex.com → ALGOPACK → API</p>
+      <button type="submit">Сохранить token</button>
+    </form>
+  </div>
+  <div class="card">
+    <h2 style="margin:0 0 .5rem;font-size:1rem">Вариант 2 — Email + пароль</h2>
+    <form method="post" action="/setup">
+      <input type="hidden" name="mode" value="login">
+      <label>Email (passport.moex.com)</label>
+      <input name="login" type="email" inputmode="email" autocomplete="username" placeholder="you@mail.com">
+      <label>Пароль</label>
+      <input name="password" type="text" inputmode="text" autocomplete="current-password"
+        placeholder="пароль MOEX" style="-webkit-text-security:disc">
+      <button type="submit">Сохранить login/password</button>
+    </form>
+  </div>
+  <p><a href="/">← к терминалу</a></p>
+</body>
+</html>"""
+
+
+@app.post("/setup", response_class=HTMLResponse)
+def setup_save(
+    mode: str = Form(""),
+    login: str = Form(""),
+    password: str = Form(""),
+    token: str = Form(""),
+) -> str:
+    if mode == "token":
+        if not token.strip():
+            return _setup_html("Ошибка", "<p class='err'>Вставь ALGOPACK token.</p>")
+        save_env("", "", token)
+    elif mode == "login":
+        if not (login.strip() and password.strip()):
+            return _setup_html("Ошибка", "<p class='err'>Нужны email и пароль.</p>")
+        save_env(login, password, "")
+    else:
+        if not (login.strip() or password.strip() or token.strip()):
+            return _setup_html("Ошибка", "<p class='err'>Заполни token или email+пароль.</p>")
+        save_env(login, password, token)
+
+    client = MoexClient()
+    ok, msg = client.test_futoi()
+    has_token = bool(os.getenv("MOEX_ALGOPACK_TOKEN"))
+
+    if ok:
+        body = f"<h1 class='ok'>✓ Подключено</h1><p>{msg}</p><a class='btn' href='/'>Открыть терминал</a>"
+    elif has_token:
+        body = f"<h1 class='warn'>Token сохранён</h1><p class='err'>Проверка: {msg}</p><p>Обнови терминал. Если 401 — token неверный.</p><a class='btn' href='/'>Открыть терминал</a>"
+    else:
+        body = f"""<h1 class='warn'>Сохранено</h1>
+<p class='err'>Проверка: {msg}</p>
+<p class='warn'>С cloud login/password часто не работает. Добавь ALGOPACK token.</p>
+<a class='btn' href='/setup'>Назад</a>"""
+    return _setup_html("Готово", body)
