@@ -78,7 +78,7 @@ a{{color:#7dd3fc}} button,a.btn{{display:inline-block;margin-top:1rem;padding:.7
 <body>{body}<p><a href="/setup">← назад</a> · <a href="/">терминал</a></p></body></html>"""
 
 
-app = FastAPI(title="MOEX Cluster · ФИЗ/ЮР Terminal", version="1.1.3")
+app = FastAPI(title="MOEX Cluster · ФИЗ/ЮР Terminal", version="1.2.0")
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -768,6 +768,11 @@ def terminal(
     # Even with saved creds, paid FUTOI may 401 — keep a free fallback day (~14–15 calendar days).
     free_delay = 15 if client.free_futoi_delay_days == 0 else client.free_futoi_delay_days
     last_free_futoi_day = (date.today() - timedelta(days=free_delay)).isoformat()
+    # Hour+ series can cover the delayed FUTOI window in one fetch. 1m-based TF cannot
+    # (ISS times out), so those get a second short slice ending on the free day.
+    if _TF_SOURCE_INTERVAL.get(timeframe, 1) != 1:
+        lag_days = max(0, (date.fromisoformat(requested_till) - date.fromisoformat(last_free_futoi_day)).days)
+        history_days = max(history_days, lag_days + DEFAULT_HISTORY_DAYS.get(timeframe, 7))
     # Candles always go to requested day (live chart). FUTOI may need clamp / fallback.
     till_date = requested_till
     free_futoi_only = False

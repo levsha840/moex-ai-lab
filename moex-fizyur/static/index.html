@@ -29,6 +29,9 @@
     .chk { display:flex; align-items:center; gap:.28rem; font-size:.76rem; color:var(--ink); cursor:pointer; padding:.15rem .3rem; }
     .chk input { accent-color:#2d6aa8; }
     #banner { display:none; margin:.3rem .6rem; padding:.45rem; border-radius:6px; background:#3a2e12; color:#fde68a; font-size:.82rem; }
+    .legend { display:flex; flex-wrap:wrap; gap:.35rem .85rem; align-items:center; padding:.28rem .65rem; border-bottom:1px solid var(--line); background:#0e151c; color:var(--muted); font-size:.72rem; line-height:1.35; }
+    .legend .hint { flex:1 1 220px; }
+    .dotf { display:inline-flex; width:15px; height:15px; border-radius:50%; align-items:center; justify-content:center; font-size:9px; font-weight:800; margin-right:.22rem; vertical-align:-2px; }
     #banner.show { display:block; }
     .hud .px, .px { font-size:1rem; font-weight:700; font-family:ui-monospace,monospace; }
     .px.up { color:var(--long); } .px.dn { color:var(--short); }
@@ -242,6 +245,15 @@
     <button class="tog" id="togMore" title="Доп. панели">Ещё</button>
     <span id="status">загрузка…</span>
   </div>
+  <div class="legend" id="legend">
+    <span><i class="dotf" style="background:#26c281;color:#062214">Ф</i>под свечой — физики лонг</span>
+    <span><i class="dotf" style="background:#ef5350;color:#fff">Ф</i>над свечой — физики шорт</span>
+    <span><i class="dotf" style="background:#fbbf24;color:#3a2e12">Ю</i>под свечой — юрики лонг</span>
+    <span><i class="dotf" style="background:#c2410c;color:#fff">Ю</i>над свечой — юрики шорт</span>
+    <span class="hint">Старт на 1h: там видны Ф/Ю. На 5m без ALGOPACK кружков нет — минутная история не достаёт до задержки ~15 дней. «К меткам» / «к цене».</span>
+    <button type="button" class="tog" id="jumpMarks">к меткам</button>
+    <button type="button" class="tog" id="jumpNow">к цене</button>
+  </div>
   <div class="more-panel" id="morePanel">
     <span class="bbo" id="bbo"></span>
     <button class="preset crisis-tab" id="openCrisis" title="Кризис · C">Кризис</button>
@@ -297,7 +309,7 @@
         </div>
       </div>
       <aside class="side" id="analysisDock">
-        <div class="dock-head">Выводы</div>
+        <div class="dock-head">Выводы<div class="side-note">Справа — смысл. На графике — кто лонг, кто шорт. Пороги кризиса 28/32% — кнопка «Кризис» в «Ещё».</div></div>
         <div id="meta"></div>
         <div id="deskSide"></div>
         <div id="detail"></div>
@@ -366,7 +378,7 @@
   <script>
     const $ = id => document.getElementById(id);
     const state = {
-      ticker: "Si", name: "USD/RUB", tf: "5", history: "auto", view: "chart",
+      ticker: "Si", name: "USD/RUB", tf: "60", history: "auto", view: "chart",
       chartMode: "cluster", volFilter: 5, showTrades: false,
       instruments: [], data: null, watch: {}, quotes: {},
       layersOn: { clusters:true, stops:false },
@@ -590,16 +602,28 @@
         });
       } catch (_) {}
     }
-    function showRecent() {
+    function showRecent(where) {
       applyTfChartLook();
-      const n = (state.data?.candles || []).length;
+      const candles = state.data?.candles || [];
+      const n = candles.length;
       if (n < 8) {
         try { priceChart.timeScale().fitContent(); } catch (_) {}
         return;
       }
       const vis = VISIBLE[state.tf] || 80;
-      const from = Math.max(0, n - vis);
-      const range = { from, to: n - 1 + 3 };
+      let toIdx = n - 1;
+      const wantMarks = where !== "price" && (where === "marks" || state.data?.free_futoi_only);
+      if (wantMarks) {
+        const ms = markers();
+        if (ms.length) {
+          const lastT = ms[ms.length - 1].time;
+          let i = n - 1;
+          while (i > 0 && Number(candles[i].time) > lastT) i -= 1;
+          toIdx = i;
+        }
+      }
+      const from = Math.max(0, toIdx - vis + 1);
+      const range = { from, to: toIdx + 4 };
       [priceChart, netChart, flowChart].forEach(ch => {
         try { ch.timeScale().setVisibleLogicalRange(range); } catch (e) {}
       });
@@ -1277,11 +1301,12 @@
         const score = ctr * 10 + acc;
         const prev = byT.get(t);
         const who = isYur ? "Ю" : "Ф";
+        const color = isYur ? (isShort ? "#c2410c" : "#fbbf24") : (isShort ? "#ef5350" : "#26c281");
         if (!prev) {
           byT.set(t, {
             time: t,
             position: isShort ? "aboveBar" : "belowBar",
-            color: isYur ? (isShort ? "#ef5350" : "#fbbf24") : (isShort ? "#ef5350" : "#26c281"),
+            color,
             shape: "circle",
             text: who,
             size: ctr >= 20000 ? 3 : (ctr >= 5000 || score >= 80 ? 2 : 1),
@@ -1295,7 +1320,7 @@
         if (score >= prev._score) {
           prev._score = score;
           prev.position = isShort ? "aboveBar" : "belowBar";
-          prev.color = isYur ? (isShort ? "#ef5350" : "#fbbf24") : (isShort ? "#ef5350" : "#26c281");
+          prev.color = isYur ? (isShort ? "#c2410c" : "#fbbf24") : (isShort ? "#ef5350" : "#26c281");
           prev.size = Math.max(prev.size, ctr >= 20000 ? 3 : 2);
           prev._short = isShort;
         }
@@ -1310,6 +1335,8 @@
         for (const m of (L.yur_short || [])) consider(m, true);
       }
       const out = [...byT.values()].map(m => {
+        const letters = [...(m._who || [])].sort().join("");
+        m.text = letters + (m._short ? "−" : "+");
         delete m._score; delete m._who; delete m._short;
         return m;
       });
@@ -1653,8 +1680,9 @@
       const wr = bt.winrate==null ? "" : `, прибыльных ${Math.round(bt.winrate*100)}%`;
       $("meta").innerHTML = `
         <div class="brief ${a.direction||"wait"}">
-          <b>${a.direction_label||"—"}</b>
-          <div>${a.setup||""} · конфликт ${a.score??"—"}</div>
+          <b>${a.direction_label||"пока без идеи"}</b>
+          <div>${a.setup||"ждём явный перекос Ф/Ю"} · конфликт ${a.score??"—"}</div>
+          <div class="side-note">Ф+ под свечой — толпа в лонг. Ф− над свечой — толпа в шорт. Ю — крупные счета. Это не приказ покупать.</div>
           ${a.action ? `<div class="side-note">${a.action}</div>` : ""}
         </div>
         <div class="stat">юрики net ${fmt(s.yur_net ?? y.net)}</div>
@@ -1943,6 +1971,8 @@
       if (state.view === "crisis") closeCrisis();
       else openCrisis();
     };
+    if ($("jumpMarks")) $("jumpMarks").onclick = () => showRecent("marks");
+    if ($("jumpNow")) $("jumpNow").onclick = () => showRecent("price");
     $("togMore").onclick = () => { state.moreOn = !state.moreOn; applyChrome(); relayoutCharts(); };
     $("togDock").onclick = () => { state.dockOn = !state.dockOn; applyChrome(); relayoutCharts(); };
     $("togPanes").onclick = () => { state.panesOn = !state.panesOn; applyChrome(); relayoutCharts(); };
