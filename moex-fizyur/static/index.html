@@ -248,9 +248,10 @@
     </div>
     <label class="chk"><input type="checkbox" id="whoYur" checked> Юрики</label>
     <label class="chk"><input type="checkbox" id="whoFiz" checked> Физики</label>
-    <div class="volf" id="volFilters" title="Мин. размер открытие/закрытие, тыс. контрактов Δ FUTOI">
-      <button data-mln="1" class="on">1</button>
-      <button data-mln="5">5</button>
+    <label class="chk" title="Показывать закрытия позиций (квадраты)"><input type="checkbox" id="whoClose" checked> Закр.</label>
+    <div class="volf" id="volFilters" title="Мин. размер кластера, тыс. контрактов Δ FUTOI">
+      <button data-mln="1">1</button>
+      <button data-mln="5" class="on">5</button>
       <button data-mln="10">10</button>
       <button data-mln="20">20</button>
     </div>
@@ -264,18 +265,17 @@
     <span id="status">загрузка…</span>
   </div>
   <div class="trade-strip" id="tradeStrip">
-    <span class="verdict wait" id="tradeVerdict">загрузка…</span>
-    <span class="meta" id="tradeMeta">порог 1к · наведи на точку Ф/Ю</span>
+    <span class="verdict wait" id="tradeVerdict">…</span>
+    <span class="meta" id="tradeMeta">наведи на кружок Ф/Ю</span>
     <span class="spacer"></span>
     <button type="button" class="tog" id="jumpMarks">к меткам</button>
     <button type="button" class="tog" id="jumpNow">к цене</button>
   </div>
   <div class="legend" id="legend">
-    <span><i class="dotf" style="background:#26c281;color:#062214">+</i>открытие лонга</span>
-    <span><i class="dotf" style="background:#ef5350;color:#fff">+</i>открытие шорта</span>
-    <span><i class="dotf" style="background:#64748b;color:#fff;border-radius:2px">×</i>закрытие позиции</span>
-    <span><i class="dotf" style="background:#fbbf24;color:#3a2e12">Ю</i>юрики · <i class="dotf" style="background:#26c281;color:#062214">Ф</i>физики</span>
-    <span class="hint">Круг = открыли разом ≥ порога. Квадрат = закрыли. Наведи на точку — карточка позиции.</span>
+    <span><i class="dotf" style="background:#26c281;color:#062214">Ф</i>/<i class="dotf" style="background:#26c281;color:#062214">Ю</i>лонг</span>
+    <span><i class="dotf" style="background:#ef5350;color:#fff">Ф</i>/<i class="dotf" style="background:#ef5350;color:#fff">Ю</i>шорт</span>
+    <span><i class="dotf" style="background:#94a3b8;color:#fff;border-radius:2px">□</i>закрытие</span>
+    <span class="hint">Как Cluster Search: один крупный кружок на бар · hover «Уровни бара».</span>
   </div>
   <div class="more-panel" id="morePanel">
     <span class="bbo" id="bbo"></span>
@@ -402,7 +402,7 @@
     const $ = id => document.getElementById(id);
     const state = {
       ticker: "Si", name: "USD/RUB", tf: "60", history: "auto", view: "chart",
-      chartMode: "cluster", volFilter: 1, showTrades: false, markerIndex: {},
+      chartMode: "cluster", volFilter: 5, showTrades: false, showClose: true, markerIndex: {},
       instruments: [], data: null, watch: {}, quotes: {},
       layersOn: { clusters:true, stops:false },
       showWho: { fiz:true, yur:true },
@@ -410,7 +410,7 @@
       priceLines: [],
       wallLines: [],
       desk: null, deskTimer: null,
-      dockOn: true, panesOn: false, deskOn: true, tradeOn: false, moreOn: false,
+      dockOn: true, panesOn: false, deskOn: false, tradeOn: false, moreOn: false,
       loading: false, loadSeq: 0, loadAbort: null,
       live: null, paper: null, signal: null,
       liveTimer: null, signalTimer: null, optTimer: null,
@@ -1334,6 +1334,9 @@
       const L = state.data.layers || {};
       const mln = state.volFilter || 0;
       const minCtr = mln ? mln * 1000 : 0;
+      const showClose = state.showClose !== false;
+      // Collect all large events; LWC allows only 1 marker per time — pick the largest
+      // (как у Трубина: кружок Ф/Ю, без каши Ю+/Ф− на каждой свече).
       const byT = new Map();
       const index = {};
       const consider = (m) => {
@@ -1344,43 +1347,53 @@
         if (isYur && !state.showWho.yur) return;
         if (!isYur && !state.showWho.fiz) return;
         const action = String(m.action || (/close|закр/i.test(`${m.kind||""} ${m.label||""}`) ? "close" : "open"));
+        if (action === "close" && !showClose) return;
         const side = String(m.side || (/short|шорт/i.test(`${m.kind||""} ${m.label||""}`) ? "short" : "long"));
-        const isShort = side === "short";
-        const isClose = action === "close";
         const ctr = Math.abs(Number(m.contracts) || 0);
         const acc = Math.abs(Number(m.accounts) || 0);
         if (minCtr && ctr < minCtr) return;
-        const score = ctr * 10 + acc + (isYur ? 50 : 0);
+        const isShort = side === "short";
+        const isClose = action === "close";
+        // Prefer opens slightly so chart reads like Cluster Search (opens first).
+        const score = ctr * 10 + acc + (isClose ? 0 : 500) + (isYur ? 30 : 0);
         const detail = {
           time: t, who: isYur ? "Ю" : "Ф", whoKey: isYur ? "yur" : "fiz",
           side, action, contracts: ctr, accounts: acc,
           price: Number(m.price) || null, label: m.label || "", note: m.note || "",
+          _score: score,
         };
-        if (!index[t] || score > (index[t]._score || 0)) index[t] = { ...detail, _score: score };
-        else if (index[t]) {
-          index[t].also = (index[t].also || 0) + 1;
-        }
+        if (!index[t]) index[t] = { events: [], top: null };
+        index[t].events.push(detail);
+        if (!index[t].top || score > index[t].top._score) index[t].top = detail;
         const who = isYur ? "Ю" : "Ф";
+        // Trubin-like: green=long open, red=short open; close = muted square
         const color = isClose
-          ? (isYur ? "#a16207" : "#64748b")
-          : (isYur ? (isShort ? "#c2410c" : "#fbbf24") : (isShort ? "#ef5350" : "#26c281"));
-        // open long below, open short above; close flips (exit)
+          ? (isYur ? "#b45309" : "#94a3b8")
+          : (isShort ? "#ef5350" : "#26c281");
         let position = isShort ? "aboveBar" : "belowBar";
         if (isClose) position = isShort ? "belowBar" : "aboveBar";
-        const text = who + (isClose ? "×" : (isShort ? "−" : "+"));
-        const size = ctr >= 20000 ? 3 : (ctr >= 5000 ? 2 : 1);
+        const size = ctr >= (minCtr || 1000) * 10 ? 2 : 1;
         const prev = byT.get(t);
         if (!prev || score >= prev._score) {
           byT.set(t, {
             time: t, position, color,
             shape: isClose ? "square" : "circle",
-            text, size, _score: score,
+            text: who,
+            size,
+            _score: score,
+            _ctr: ctr,
           });
         }
       };
       for (const m of (L.clusters || [])) consider(m);
+      // Cap density: keep largest ~48 markers so candles stay readable
+      let ranked = [...byT.values()].sort((a, b) => (b._ctr || 0) - (a._ctr || 0));
+      if (ranked.length > 48) {
+        const keep = new Set(ranked.slice(0, 48).map(m => m.time));
+        ranked = ranked.filter(m => keep.has(m.time));
+      }
       state.markerIndex = index;
-      const out = [...byT.values()].map(m => { delete m._score; return m; });
+      const out = ranked.map(m => { delete m._score; delete m._ctr; return m; });
       out.sort((a, b) => a.time - b.time);
       return out;
     }
@@ -1868,7 +1881,7 @@
       if (!v) return "0";
       return (v > 0 ? "+" : "") + fmt(v);
     }
-    function eventCardHtml(ev, stamp) {
+    function eventCardHtml(ev) {
       if (!ev) return "";
       const act = ev.action === "close" ? "закрыли" : "открыли";
       const sideRu = ev.side === "short" ? "шорт" : "лонг";
@@ -1876,18 +1889,17 @@
       return `<div class="evt ${ev.action || "open"}">
         <div class="ttl">${whoRu} · ${act} ${sideRu}</div>
         <div class="row">контракты <b>${fmt(ev.contracts)}</b> · счета <b>${fmt(ev.accounts)}</b></div>
-        <div class="row">цена <b>${fmtPx(ev.price ?? null)}</b> · время <b>${stamp}</b></div>
+        <div class="row">цена <b>${fmtPx(ev.price ?? null)}</b></div>
         ${ev.note ? `<div class="row">${ev.note}</div>` : ""}
-        ${ev.also ? `<div class="row">ещё событий на баре: ${ev.also}</div>` : ""}
       </div>`;
     }
     function barTipHtml(t, c) {
       const dt = new Date((Number(t)||0) * 1000);
-      const stamp = isNaN(dt) ? "" : dt.toLocaleString("ru-RU", { timeZone: "Europe/Moscow", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit" });
+      const stamp = isNaN(dt) ? "" : dt.toLocaleString("ru-RU", { timeZone: "Europe/Moscow", year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit" });
       if (state.chartMode === "bidask") {
         if (!isLiveBar(t)) {
           return `<h4>BBO только на текущем баре</h4>
-            <div class="stat">Исторический бар ${stamp}. Bid/Ask ISS — снимок сейчас, не котировка этого бара.</div>`;
+            <div class="stat">Исторический бар ${stamp}. Bid/Ask ISS — снимок сейчас.</div>`;
         }
         const q = state.live || {};
         return `<h4>BBO ${stamp}</h4>
@@ -1900,21 +1912,21 @@
               <td>${fmtPx(q.spread)}</td>
               <td>${fmt(q.oi)}</td>
             </tr>
-          </table>
-          <div class="stat">Публичный ISS: лучшие котировки, не L2 стакан.</div>`;
+          </table>`;
       }
-      const ev = state.markerIndex?.[Number(t)];
+      const bucket = state.markerIndex?.[Number(t)];
+      const events = [...(bucket?.events || [])].sort((a, b) => (b.contracts || 0) - (a.contracts || 0));
       const tl = byTime(state.data?.timeline, t) || {};
       const fl = tl.physic_long_contracts || 0, fs = tl.physic_short_contracts || 0;
       const yl = tl.yur_long_contracts || 0, ys = tl.yur_short_contracts || 0;
       const fla = tl.physic_long_accounts || 0, fsa = tl.physic_short_accounts || 0;
       const yla = tl.yur_long_accounts || 0, ysa = tl.yur_short_accounts || 0;
-      const head = ev
-        ? `<h4>Позиция на точке · ${stamp}</h4>${eventCardHtml(ev, stamp)}`
-        : `<h4>Бар · ${stamp}</h4>`;
-      return `${head}
+      // Как у Трубина: заголовок «Уровни бара», сверху крупная позиция на точке
+      const cards = events.slice(0, 4).map(eventCardHtml).join("");
+      return `<h4>Уровни бара · ${stamp}</h4>
+        ${cards || `<div class="stat">крупных Ф/Ю ≥${state.volFilter || 0}к на баре нет</div>`}
         <table>
-          <tr><th>Цена</th><th>Ф L</th><th>Ф S</th><th>Ю L</th><th>Ю S</th></tr>
+          <tr><th>Цена</th><th>Ф L Δ</th><th>Ф S Δ</th><th>Ю L Δ</th><th>Ю S Δ</th></tr>
           <tr>
             <td>${fmtPx(c?.close)}</td>
             <td class="f">${fmtSignedCtr(fl)}</td><td class="u">${fmtSignedCtr(fs)}</td>
@@ -1926,7 +1938,7 @@
           <tr><td class="who"><span class="face f">Ф</span></td><td>${fmtSignedCtr(fla)}</td><td>${fmtSignedCtr(fsa)}</td><td>${fmt(tl.fiz_net)}</td></tr>
           <tr><td class="who"><span class="face u">Ю</span></td><td>${fmtSignedCtr(yla)}</td><td>${fmtSignedCtr(ysa)}</td><td>${fmt(tl.yur_net)}</td></tr>
         </table>
-        <div class="stat">Δ FUTOI · + открытие · − закрытие · порог ${state.volFilter || 0}к</div>`;
+        <div class="stat">FUTOI Δ · круг откр · квадрат закр · порог ${state.volFilter || 0}к</div>`;
     }
 
     function byTime(arr, t){ if(!arr) return null; let best=null; for(const x of arr){ if(x.time<=t) best=x; else break;} return best; }
@@ -2004,6 +2016,10 @@
     });
     $("whoYur").onchange = () => { state.showWho.yur = $("whoYur").checked; candleSeries.setMarkers(markers()); setLevels(state.data?.levels); };
     $("whoFiz").onchange = () => { state.showWho.fiz = $("whoFiz").checked; candleSeries.setMarkers(markers()); setLevels(state.data?.levels); };
+    if ($("whoClose")) $("whoClose").onchange = () => {
+      state.showClose = $("whoClose").checked;
+      candleSeries.setMarkers(markers());
+    };
     function syncVolFilterBtns() {
       document.querySelectorAll("#volFilters button").forEach(b =>
         b.classList.toggle("on", Number(b.dataset.mln) === state.volFilter)
