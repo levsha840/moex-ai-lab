@@ -290,9 +290,9 @@
     <div><h4>Paper · ISS bid/ask, не биржа</h4><div id="fillLog">пока пусто</div></div>
   </div>
   <div id="banner"></div>
-  <div class="desk" id="desk" title="Срез для анализа · free ISS">
-    <div class="cell"><div class="lab">Вердикт</div><div class="val" id="deskVerdict">…</div><div class="sub" id="deskAsOf">desk</div></div>
-    <div class="cell"><div class="lab">Spot / SiZ6</div><div class="val" id="deskPx">—</div><div class="sub" id="deskPxSub">—</div></div>
+  <div class="desk" id="desk" title="Срез · ALGOPACK FUTOI + openpositions">
+    <div class="cell"><div class="lab">С юрлицами</div><div class="val" id="deskVerdict">…</div><div class="sub" id="deskAsOf">desk</div></div>
+    <div class="cell"><div class="lab">Front / Spot</div><div class="val" id="deskPx">—</div><div class="sub" id="deskPxSub">—</div></div>
     <div class="cell"><div class="lab">ФИЗ / OI</div><div class="val" id="deskFizPct">—</div><div class="sub" id="deskFizSub">порог 28 / 32%</div></div>
     <div class="cell"><div class="lab">ЮР net</div><div class="val" id="deskYur">—</div><div class="sub" id="deskYurSub">5д Δ ФИЗ</div></div>
     <div class="cell"><div class="lab">PCR OI / Vol</div><div class="val" id="deskPcr">—</div><div class="sub" id="deskFlow">flow</div></div>
@@ -309,7 +309,7 @@
         </div>
       </div>
       <aside class="side" id="analysisDock">
-        <div class="dock-head">Выводы<div class="side-note">Справа — смысл. На графике — кто лонг, кто шорт. Пороги кризиса 28/32% — кнопка «Кризис» в «Ещё».</div></div>
+        <div class="dock-head">Выводы<div class="side-note">Вход вместе с юрлицами: живой FUTOI + опционная книга ФИЗ/ЮР. Пороги кризиса 28/32% — «Кризис» в «Ещё».</div></div>
         <div id="meta"></div>
         <div id="deskSide"></div>
         <div id="detail"></div>
@@ -320,7 +320,7 @@
   <div class="view hidden" id="view-crisis">
     <div class="cr-top">
       <div class="cr-verdict" id="crVerdict">загрузка…</div>
-      <div class="cr-px" id="crPx">SiZ6 —</div>
+      <div class="cr-px" id="crPx">Si —</div>
       <button class="primary" id="crRefresh">Обновить аудит</button>
     </div>
     <div class="cr-grid">
@@ -333,7 +333,7 @@
           <span><i style="background:#ef5350;height:0;border-top:2px dashed #ef5350"></i>crit 32%</span>
         </div>
         <div id="crChartWrap"><div id="crChart"></div></div>
-        <p class="cr-note">Это дневной openpositions (free ISS) — тот же ряд, что в таблице ниже. Кластеры F/U на свечах 5м требуют ALGOPACK token на /setup.</p>
+        <p class="cr-note">Дневной openpositions (ISS). Живые 5м кластеры F/U и «с юрлицами» — через ALGOPACK token.</p>
       </section>
       <section class="cr-sec"><h3>Алерты</h3><div id="crAlerts"></div></section>
       <section class="cr-sec"><h3>Чеклист</h3><div id="crCheck"></div></section>
@@ -794,10 +794,10 @@
       const verd = $("crVerdict");
       verd.textContent = d.verdict || "—";
       verd.className = "cr-verdict " + (String(d.verdict||"").startsWith("CRITICAL") ? "crit" : (d.alerts||[]).length ? "warn" : "ok");
-      const s = d.siz6 || {};
+      const s = d.front || d.sih7 || d.siz6 || {};
       const chg = s.chg_pct != null ? ` (${signed(s.chg_pct)}%)` : "";
       const spot = d.spot || {};
-      $("crPx").innerHTML = `SiZ6 <b>${nFmt(s.last || s.settle)}</b>${chg}`
+      $("crPx").innerHTML = `${s.secid || "Si"} <b>${nFmt(s.last || s.settle)}</b>${chg}`
         + `<div style="font-size:.72rem;color:var(--muted);font-weight:500">spot ${spot.last ?? "—"} · OI ${nFmt(s.oi)} · ΔOI ${signed(s.oi_chg)} · ${s.updated || d.asof || ""}</div>`;
       const alerts = d.alerts || [];
       $("crAlerts").innerHTML = alerts.length
@@ -914,22 +914,44 @@
     function renderDesk(d) {
       state.desk = d;
       const p = d.positions || {};
-      const s = d.siz6 || {};
+      const s = d.front || d.sih7 || d.siz6 || {};
       const spot = d.spot || {};
       const w5 = d.window5d || {};
+      const yf = d.yur_follow || {};
+      const ySnap = (yf.futures || {}).snapshot || {};
       const verdEl = $("deskVerdict");
-      const v = d.verdict || "—";
-      verdEl.textContent = String(v).startsWith("CRITICAL") ? "CRITICAL" : String(v).startsWith("WARNING") ? "WARNING" : "OK";
-      verdEl.className = "val " + (String(v).startsWith("CRITICAL") ? "crit" : (d.alerts||[]).length ? "warn" : "ok");
-      $("deskAsOf").textContent = (d.partial ? "partial · " : "") + (p.date || d.asof || "");
+      const dir = yf.direction || "wait";
+      const can = !!yf.can_enter;
+      if (can && dir === "short") {
+        verdEl.textContent = "ШОРТ · вход";
+        verdEl.className = "val neg";
+      } else if (can && dir === "long") {
+        verdEl.textContent = "ЛОНГ · вход";
+        verdEl.className = "val pos";
+      } else if (dir === "short") {
+        verdEl.textContent = "шорт · ждать";
+        verdEl.className = "val warn";
+      } else if (dir === "long") {
+        verdEl.textContent = "лонг · ждать";
+        verdEl.className = "val warn";
+      } else {
+        const v = d.verdict || "—";
+        verdEl.textContent = String(v).startsWith("CRITICAL") ? "CRITICAL" : String(v).startsWith("WARNING") ? "WARNING" : "ждать";
+        verdEl.className = "val " + (String(v).startsWith("CRITICAL") ? "crit" : (d.alerts||[]).length ? "warn" : "ok");
+      }
+      const liveAsOf = ySnap.time || yf.asof_msk || p.date || d.asof || "";
+      $("deskAsOf").textContent = (yf.auth && yf.auth.ok ? "ALGOPACK · " : "ISS · ") + liveAsOf;
       $("deskPx").textContent = nFmt(s.last || s.settle);
-      $("deskPxSub").textContent = `spot ${spot.last ?? "—"} · ${s.chg_pct != null ? signed(s.chg_pct) + "%" : "—"}`;
-      const pct = p.fiz_net_pct_oi;
+      $("deskPxSub").textContent = `${s.secid || "Si"} · spot ${spot.last ?? "—"} · ${s.chg_pct != null ? signed(s.chg_pct) + "%" : "—"}`;
+      const pct = ySnap.fiz_pct_oi != null ? ySnap.fiz_pct_oi : p.fiz_net_pct_oi;
+      const fizNet = ySnap.fiz_net != null ? ySnap.fiz_net : p.fiz_net;
+      const yurNet = ySnap.yur_net != null ? ySnap.yur_net : p.yur_net;
+      const oi = ySnap.oi != null ? ySnap.oi : p.oi_total;
       $("deskFizPct").textContent = pct != null ? pct + "%" : "—";
       $("deskFizPct").className = "val " + (pct >= 32 ? "crit" : pct >= 28 ? "warn" : "ok");
-      $("deskFizSub").textContent = `net ${signed(p.fiz_net)} · OI ${nFmt(p.oi_total)}`;
-      $("deskYur").textContent = signed(p.yur_net);
-      $("deskYur").className = "val " + (p.yur_net > 0 ? "crit" : (Number(p.yur_net) < 0 ? "pos" : ""));
+      $("deskFizSub").textContent = `net ${signed(fizNet)} · OI ${nFmt(oi)}`;
+      $("deskYur").textContent = signed(yurNet);
+      $("deskYur").className = "val " + (yurNet > 0 ? "crit" : (Number(yurNet) < 0 ? "pos" : ""));
       $("deskYurSub").textContent = w5.d_fiz_net != null ? `5д ФИЗ ${signed(w5.d_fiz_net)} (${signed(w5.d_pct)}пп)` : "5д —";
       $("deskPcr").textContent = `${d.pcr_oi ?? "—"} / ${d.pcr_vol ?? "—"}`;
       $("deskFlow").textContent = d.direction || "flow —";
@@ -938,10 +960,18 @@
       $("deskWallSub").textContent = d.near_exp ? `эксп. ${d.near_exp}` : "ближняя эксп.";
       const o = d.options_fiz_yur || {};
       const alerts = d.alerts || [];
+      const marks = (yf.marks || []).slice(0, 6).map(m => `<div class="stat">${m}</div>`).join("");
       $("deskSide").innerHTML = `
-        <h3>Desk · openpositions</h3>
+        <h3>С крупным игроком</h3>
+        <div class="stat"><b>${yf.title || "—"}</b></div>
+        <div class="stat">${yf.reason || ""}</div>
+        <div class="stat">уверенность <b>${yf.confidence || "—"}</b> · вход ${can ? "да" : "нет"}</div>
+        <div class="stat">юнит: ${yf.unit || "—"}</div>
+        ${marks}
+        <h3>Фьючерс / опционы</h3>
         <div class="stat">ФИЗ/OI <b class="${pct >= 28 ? "cr-neg" : ""}">${pct ?? "—"}%</b></div>
-        <div class="stat">ЮР net <b class="${clsSign(p.yur_net)}">${signed(p.yur_net)}</b></div>
+        <div class="stat">ЮР net <b class="${clsSign(yurNet)}">${signed(yurNet)}</b></div>
+        <div class="stat">опц. ЮР пут ${signed((yf.options||{}).yur_put_net)} · колл ${signed((yf.options||{}).yur_call_net)}</div>
         <div class="stat">PCR ${d.pcr_oi ?? "—"} · vol ${d.pcr_vol ?? "—"}</div>
         <div class="stat">put ${pw ? Math.round(pw.strike) + " (" + nFmt(pw.oi) + ")" : "—"}</div>
         <div class="stat">call ${cw ? Math.round(cw.strike) + " (" + nFmt(cw.oi) + ")" : "—"}</div>
@@ -954,31 +984,10 @@
     }
     async function loadDesk(force) {
       if (!force && state.desk && Date.now() - (state._deskAt || 0) < 60000) return state.desk;
-      const res = await fetch("/api/crisis/core?days=24");
-      if (!res.ok) throw new Error("desk core failed");
-      const core = await res.json();
-      let board = null, opt = null;
-      try {
-        const [br, or] = await Promise.all([
-          fetch("/api/crisis/board"),
-          fetch("/api/crisis/options"),
-        ]);
-        if (br.ok) board = await br.json();
-        if (or.ok) opt = await or.json();
-      } catch (_) { /* partial desk ok */ }
-      const near = board?.near_expiry || (board?.expiries || []).find(e => e.put_wall || e.call_wall) || null;
-      const totals = board?.totals || {};
-      const desk = {
-        ...core,
-        options_fiz_yur: opt,
-        pcr_oi: totals.pcr_oi,
-        pcr_vol: totals.pcr_vol,
-        direction: board?.direction,
-        put_wall: near?.put_wall,
-        call_wall: near?.call_wall,
-        near_exp: near?.exp,
-        partial: !!(core.partial || !board || !opt),
-      };
+      const ticker = state.ticker || "Si";
+      const res = await fetch(`/api/desk?ticker=${encodeURIComponent(ticker)}`);
+      if (!res.ok) throw new Error("desk failed");
+      const desk = await res.json();
       state._deskAt = Date.now();
       renderDesk(desk);
       return desk;

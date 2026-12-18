@@ -41,6 +41,7 @@ from app.options import (
 from app.signal import live_signal, load_ideas, save_idea
 from app.timeutil import msk_now, msk_wall_now, wall_ts
 from app import crisis as crisis_audit
+from app.yur_follow import follow_large_player
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(ENV_PATH)
@@ -411,7 +412,8 @@ def health() -> dict:
         "crisis": "/api/crisis",
         "crisis_core": "/api/crisis/core",
         "desk": "/api/desk",
-        "crisis_auth": "public ISS openpositions (no SSO)",
+        "yur_follow": "/api/yur/follow/{ticker}",
+        "crisis_auth": "public ISS openpositions + ALGOPACK FUTOI when token set",
         "live": True,
         "execution": "paper",
         "msk_now": msk_now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -461,6 +463,39 @@ def futoi_live(ticker: str = "Si", tf: str = Query(default="5")) -> dict:
     sig["ticker"] = ticker
     sig["timeframe"] = timeframe
     return sig
+
+
+@app.get("/api/yur/follow/{ticker}")
+def yur_follow_api(ticker: str = "Si") -> dict:
+    """Follow large player: live FUTOI + options FIZ/YUR openpositions."""
+    client = get_client()
+    auth_ok, auth_msg = client.test_futoi() if client.has_credentials else (False, "нет ALGOPACK token")
+    rows: list[dict[str, Any]] = []
+    futoi_err: str | None = None
+    try:
+        rows = _futoi_today(client, ticker)
+    except Exception as exc:  # noqa: BLE001
+        futoi_err = str(exc)
+    snaps = pivot_futoi_snapshots(rows) if rows else []
+    last_px = None
+    secid = None
+    try:
+        secid = _cached(f"front:{ticker}", 60.0, lambda: client.front_contract(ticker))
+        last_px = client.futures_last(secid)
+    except Exception:  # noqa: BLE001
+        last_px = None
+    opt = None
+    try:
+        opt = _cached(f"crisis:opt:latest:{ticker}", 90.0, lambda: crisis_audit.options_fiz_yur())
+    except Exception as exc:  # noqa: BLE001
+        opt = {"error": str(exc)}
+    out = follow_large_player(snaps, options=opt if isinstance(opt, dict) else None, last_price=last_px, ticker=ticker)
+    out["secid"] = secid
+    out["auth"] = {"ok": auth_ok, "message": auth_msg, "has_credentials": client.has_credentials}
+    out["futoi_rows"] = len(rows)
+    out["futoi_error"] = futoi_err
+    out["conflict_signal"] = live_signal(snaps, last_price=last_px) if snaps else None
+    return out
 
 
 @app.get("/api/signals")
@@ -1436,12 +1471,18 @@ def crisis_core(days: int = Query(default=18, ge=5, le=60)) -> dict:
 
 
 @app.get("/api/desk")
-def analysis_desk() -> dict:
-    """One-screen analysis strip for the terminal dock (best-effort partials)."""
+def analysis_desk(ticker: str = Query(default="Si")) -> dict:
+    """One-screen analysis strip: crisis desk + live YUR follow (ALGOPACK)."""
     try:
-        return _cached("crisis:desk", 75.0, crisis_audit.build_desk)
+        desk = _cached("crisis:desk", 75.0, crisis_audit.build_desk)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, f"desk failed: {exc}") from exc
+    try:
+        follow = yur_follow_api(ticker)
+        desk = {**desk, "yur_follow": follow}
+    except Exception as exc:  # noqa: BLE001
+        desk = {**desk, "yur_follow": {"ok": False, "reason": str(exc), "direction": "wait"}}
+    return desk
 
 
 @app.get("/api/crisis/siz6")

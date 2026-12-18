@@ -81,17 +81,19 @@ def _load_cache() -> dict[str, Any] | None:
     return None
 
 
-def fetch_siz6() -> dict[str, Any]:
-    data = _get(f"{ISS}/engines/futures/markets/forts/securities/SiZ6.json")
+def _forts_quote(secid: str) -> dict[str, Any]:
+    data = _get(f"{ISS}/engines/futures/markets/forts/securities/{secid}.json")
     md_rows = _table(data, "marketdata")
     if not md_rows:
         return {}
     m = md_rows[0]
+    last = m.get("LAST")
+    settle = m.get("SETTLEPRICE")
     return {
-        "secid": "SiZ6",
+        "secid": secid,
         "trade_date": m.get("TRADEDATE"),
-        "last": m.get("LAST"),
-        "settle": m.get("SETTLEPRICE"),
+        "last": last,
+        "settle": settle,
         "chg_pct": m.get("LASTTOPREVPRICE"),
         "open": m.get("OPEN"),
         "high": m.get("HIGH"),
@@ -100,24 +102,25 @@ def fetch_siz6() -> dict[str, Any]:
         "oi_chg": m.get("OICHANGE"),
         "volume": m.get("VOLTODAY"),
         "updated": m.get("UPDATETIME"),
+        "alive": bool(last or settle),
     }
+
+
+def fetch_siz6() -> dict[str, Any]:
+    return _forts_quote("SiZ6")
 
 
 def fetch_sih7() -> dict[str, Any]:
-    data = _get(f"{ISS}/engines/futures/markets/forts/securities/SiH7.json")
-    md_rows = _table(data, "marketdata")
-    if not md_rows:
-        return {}
-    m = md_rows[0]
-    return {
-        "secid": "SiH7",
-        "last": m.get("LAST"),
-        "settle": m.get("SETTLEPRICE"),
-        "chg_pct": m.get("LASTTOPREVPRICE"),
-        "oi": m.get("OPENPOSITION"),
-        "oi_chg": m.get("OICHANGE"),
-        "updated": m.get("UPDATETIME"),
-    }
+    return _forts_quote("SiH7")
+
+
+def front_si_quote() -> dict[str, Any]:
+    """Prefer live front quarterly after SiZ6 expiry."""
+    h7 = fetch_sih7()
+    z6 = fetch_siz6()
+    if h7.get("alive") and (not z6.get("alive") or float(h7.get("oi") or 0) >= float(z6.get("oi") or 0)):
+        return h7
+    return z6 if z6.get("alive") else h7
 
 
 def fetch_spot_usd() -> dict[str, Any]:
@@ -297,7 +300,7 @@ def options_board_summary() -> dict[str, Any]:
     )
     secs = _table(data, "securities")
     mds = {r["SECID"]: r for r in _table(data, "marketdata")}
-    spot_info = fetch_siz6()
+    spot_info = front_si_quote()
     spot = float(spot_info.get("last") or spot_info.get("settle") or 0)
 
     rows = []
@@ -504,6 +507,7 @@ def build_core(n_days: int = 40) -> dict[str, Any]:
     spot: dict[str, Any] = {}
     hist: list[dict[str, Any]] = []
 
+    front: dict[str, Any] = {}
     try:
         siz6 = fetch_siz6()
     except Exception as exc:  # noqa: BLE001
@@ -512,6 +516,11 @@ def build_core(n_days: int = 40) -> dict[str, Any]:
         sih7 = fetch_sih7()
     except Exception as exc:  # noqa: BLE001
         errors.append(f"SiH7: {exc}")
+    try:
+        front = front_si_quote()
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"front: {exc}")
+        front = sih7 or siz6
     try:
         spot = fetch_spot_usd()
     except Exception as exc:  # noqa: BLE001
@@ -522,11 +531,12 @@ def build_core(n_days: int = 40) -> dict[str, Any]:
         errors.append(f"fut_history: {exc}")
 
     snap = hist[-1] if hist else None
-    price_now = float(siz6.get("last") or siz6.get("settle") or 0) or None
+    price_now = float(front.get("last") or front.get("settle") or 0) or None
     alerts = evaluate_alerts(hist, price_now) if snap else []
     return {
         "asof": date.today().isoformat(),
         "verdict": _verdict(alerts) if snap else ("нет данных openpositions" if errors else "—"),
+        "front": front,
         "siz6": siz6,
         "sih7": sih7,
         "spot": spot,
@@ -613,10 +623,17 @@ def build_desk() -> dict[str, Any]:
 
     near = (board or {}).get("near_expiry") if board else None
     totals = (board or {}).get("totals") if board else None
+    try:
+        from app.yur_follow import enrich_options_payload
+
+        opt_pos = enrich_options_payload(opt_pos)
+    except Exception:  # noqa: BLE001
+        pass
     return {
         "asof": core.get("asof"),
         "verdict": core.get("verdict"),
         "spot": core.get("spot"),
+        "front": core.get("front"),
         "siz6": core.get("siz6"),
         "sih7": core.get("sih7"),
         "positions": core.get("positions"),
