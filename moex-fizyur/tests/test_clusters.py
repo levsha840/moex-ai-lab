@@ -29,7 +29,8 @@ def test_short_cluster_is_labeled_short():
     kinds = [c["kind"] for c in layers["clusters"]]
     labels = [c["label"] for c in layers["clusters"]]
     assert "cluster_f_short" in kinds
-    assert "F шорт" in labels
+    assert any("шорт" in lab.lower() for lab in labels)
+    assert layers["clusters"][0].get("action") == "open"
     assert "cluster_f" not in kinds
 
 

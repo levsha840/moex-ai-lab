@@ -99,7 +99,8 @@ def build_terminal_layers(
     bar_times = sorted(by_time.keys())
     scale = _tf_scale(bar_minutes)
     acc_scale = _tf_scale(bar_minutes, 0.5)
-    ctr_th = int(round(3000 * scale))
+    # Base 1k on 5m (trader default); larger TF → higher contract threshold.
+    ctr_th = int(round(1000 * scale))
     fiz_acc_cap = int(round(80 * acc_scale))
     yur_acc_cap = int(round(40 * acc_scale))
     stop_acc = int(round(30 * acc_scale))
@@ -183,14 +184,14 @@ def build_terminal_layers(
             {
                 "time": t,
                 "price": price,
-                "physic_long_accounts": max(d_fl_a, 0),
-                "physic_short_accounts": max(d_fs_a, 0),
-                "physic_long_contracts": max(d_fl, 0),
-                "physic_short_contracts": max(d_fs, 0),
-                "yur_long_accounts": max(d_yl_a, 0),
-                "yur_short_accounts": max(d_ys_a, 0),
-                "yur_long_contracts": max(d_yl, 0),
-                "yur_short_contracts": max(d_ys, 0),
+                "physic_long_accounts": d_fl_a,
+                "physic_short_accounts": d_fs_a,
+                "physic_long_contracts": d_fl,
+                "physic_short_contracts": d_fs,
+                "yur_long_accounts": d_yl_a,
+                "yur_short_accounts": d_ys_a,
+                "yur_long_contracts": d_yl,
+                "yur_short_contracts": d_ys,
                 "yur_net": _i(d.get("yur_net")),
                 "fiz_net": _i(d.get("fiz_net")),
                 **_conflict_fields(d),
@@ -217,32 +218,81 @@ def build_terminal_layers(
                 Marker(t, price, "yur_short", f"U+{d_ys_a}", max(d_ys, 0), d_ys_a, 0.0,
                        f"юр short: {d_ys_a} счетов, {max(d_ys, 0)} контрактов").to_dict()
             )
-        # Cluster = large add of longs/shorts on this candle. Account cap scales with TF
-        # so a 1h bar (sum of many 5m prints) is not held to the 5m "few accounts" rule.
+
+        def _cluster(
+            *,
+            who: str,
+            side: str,
+            action: str,
+            contracts: int,
+            accounts: int,
+            px: float,
+            kind: str,
+            label: str,
+            note: str,
+            share: float,
+        ) -> None:
+            row = Marker(t, px, kind, label, contracts, accounts, share, note).to_dict()
+            row.update({"who": who, "side": side, "action": action})
+            clusters.append(row)
+
+        # Large OPEN = side OI up (≥ threshold). Concentration cap for "залп".
         if d_fl >= ctr_th and d_fl_a <= fiz_acc_cap and price:
-            share = d_fl / max(d_fl + max(d_yl, 0), 1)
-            clusters.append(
-                Marker(t, float(bar["low"]) if bar else price, "cluster_f_long", "F лонг", d_fl,
-                       max(d_fl_a, 0), round(share, 2),
-                       f"ФИЗ набрали ЛОНГ +{d_fl} контрактов / {d_fl_a} счетов").to_dict()
+            _cluster(
+                who="fiz", side="long", action="open", contracts=d_fl, accounts=max(d_fl_a, 0),
+                px=float(bar["low"]) if bar else price, kind="cluster_f_long", label="Ф откр лонг",
+                note=f"ФИЗ открыли ЛОНГ +{d_fl:,} контрактов · {d_fl_a} счетов",
+                share=d_fl / max(d_fl + max(d_yl, 0), 1),
             )
         if d_fs >= ctr_th and d_fs_a <= fiz_acc_cap and price:
-            clusters.append(
-                Marker(t, float(bar["high"]) if bar else price, "cluster_f_short", "F шорт", d_fs,
-                       max(d_fs_a, 0), 1.0,
-                       f"ФИЗ набрали ШОРТ +{d_fs} контрактов / {d_fs_a} счетов").to_dict()
+            _cluster(
+                who="fiz", side="short", action="open", contracts=d_fs, accounts=max(d_fs_a, 0),
+                px=float(bar["high"]) if bar else price, kind="cluster_f_short", label="Ф откр шорт",
+                note=f"ФИЗ открыли ШОРТ +{d_fs:,} контрактов · {d_fs_a} счетов",
+                share=1.0,
             )
         if d_yl >= ctr_th and d_yl_a <= yur_acc_cap and price:
-            clusters.append(
-                Marker(t, float(bar["low"]) if bar else price, "cluster_u_long", "U лонг", d_yl,
-                       max(d_yl_a, 0), 0.0,
-                       f"ЮР набрали ЛОНГ +{d_yl} контрактов / {d_yl_a} счетов").to_dict()
+            _cluster(
+                who="yur", side="long", action="open", contracts=d_yl, accounts=max(d_yl_a, 0),
+                px=float(bar["low"]) if bar else price, kind="cluster_u_long", label="Ю откр лонг",
+                note=f"ЮР открыли ЛОНГ +{d_yl:,} контрактов · {d_yl_a} счетов",
+                share=0.0,
             )
         if d_ys >= ctr_th and d_ys_a <= yur_acc_cap and price:
-            clusters.append(
-                Marker(t, float(bar["high"]) if bar else price, "cluster_u_short", "U шорт", d_ys,
-                       max(d_ys_a, 0), 0.0,
-                       f"ЮР набрали ШОРТ +{d_ys} контрактов / {d_ys_a} счетов").to_dict()
+            _cluster(
+                who="yur", side="short", action="open", contracts=d_ys, accounts=max(d_ys_a, 0),
+                px=float(bar["high"]) if bar else price, kind="cluster_u_short", label="Ю откр шорт",
+                note=f"ЮР открыли ШОРТ +{d_ys:,} контрактов · {d_ys_a} счетов",
+                share=0.0,
+            )
+        # Large CLOSE = side OI down (≥ threshold). No account-cap: exits often spread out.
+        if d_fl <= -ctr_th and price:
+            _cluster(
+                who="fiz", side="long", action="close", contracts=abs(d_fl), accounts=abs(min(d_fl_a, 0)),
+                px=float(bar["high"]) if bar else price, kind="cluster_f_long_close", label="Ф закр лонг",
+                note=f"ФИЗ закрыли ЛОНГ −{abs(d_fl):,} контрактов · счета Δ {d_fl_a}",
+                share=1.0,
+            )
+        if d_fs <= -ctr_th and price:
+            _cluster(
+                who="fiz", side="short", action="close", contracts=abs(d_fs), accounts=abs(min(d_fs_a, 0)),
+                px=float(bar["low"]) if bar else price, kind="cluster_f_short_close", label="Ф закр шорт",
+                note=f"ФИЗ закрыли ШОРТ −{abs(d_fs):,} контрактов · счета Δ {d_fs_a}",
+                share=1.0,
+            )
+        if d_yl <= -ctr_th and price:
+            _cluster(
+                who="yur", side="long", action="close", contracts=abs(d_yl), accounts=abs(min(d_yl_a, 0)),
+                px=float(bar["high"]) if bar else price, kind="cluster_u_long_close", label="Ю закр лонг",
+                note=f"ЮР закрыли ЛОНГ −{abs(d_yl):,} контрактов · счета Δ {d_yl_a}",
+                share=0.0,
+            )
+        if d_ys <= -ctr_th and price:
+            _cluster(
+                who="yur", side="short", action="close", contracts=abs(d_ys), accounts=abs(min(d_ys_a, 0)),
+                px=float(bar["low"]) if bar else price, kind="cluster_u_short_close", label="Ю закр шорт",
+                note=f"ЮР закрыли ШОРТ −{abs(d_ys):,} контрактов · счета Δ {d_ys_a}",
+                share=0.0,
             )
         if d_fl_a < -stop_acc and price:
             stops.append(Marker(t, price, "stop_long", str(d_fl_a), abs(min(d_fl, 0)), abs(d_fl_a), 1.0,
