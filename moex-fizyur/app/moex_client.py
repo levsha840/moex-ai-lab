@@ -136,7 +136,13 @@ class MoexClient:
         if self.login and self.password and not self._authed:
             self.authenticate()
 
-    def _get_json(self, url: str, params: dict[str, Any] | None = None, tries: int = 4) -> dict[str, Any]:
+    def _get_json(
+        self,
+        url: str,
+        params: dict[str, Any] | None = None,
+        tries: int = 4,
+        request_timeout: float | None = None,
+    ) -> dict[str, Any]:
         headers: dict[str, str] = {}
         token = self._clean_token(self.algopack_token)
         # Prefer passport/ISS when we have login (ALGOPACK token may be stale).
@@ -155,7 +161,12 @@ class MoexClient:
         last: Exception | None = None
         for i in range(max(1, tries)):
             try:
-                resp = client.get(req_url, params=params, headers=headers)
+                resp = client.get(
+                    req_url,
+                    params=params,
+                    headers=headers,
+                    timeout=request_timeout if request_timeout is not None else None,
+                )
                 # Stale ALGOPACK → fall back to passport once
                 if resp.status_code == 401 and use_algo and self.login and self.password:
                     self._ensure_auth()
@@ -349,10 +360,20 @@ class MoexClient:
             {"from": from_date, "till": till_date},
         )
 
-    def currency_candles(self, secid: str, from_date: str, till_date: str, interval: int = 60) -> list[dict[str, Any]]:
+    def currency_candles(
+        self,
+        secid: str,
+        from_date: str,
+        till_date: str,
+        interval: int = 60,
+        request_timeout: float | None = None,
+    ) -> list[dict[str, Any]]:
         url = f"{ISS_BASE}/engines/currency/markets/selt/boards/CETS/securities/{secid}/candles.json"
         payload = self._get_json(
-            url, {"iss.meta": "off", "from": from_date, "till": till_date, "interval": interval}
+            url,
+            {"iss.meta": "off", "from": from_date, "till": till_date, "interval": interval},
+            tries=1 if request_timeout is not None else 4,
+            request_timeout=request_timeout,
         )
         return self._table(payload, "candles")
 
@@ -363,16 +384,20 @@ class MoexClient:
         seen: set[str] = set()
         cur = start
         while cur <= end:
-            try:
-                rows = self.daily_open_positions(asset, trade_date=cur.isoformat())
-            except Exception:  # noqa: BLE001
-                rows = []
-            for row in rows:
-                key = f"{row.get('tradedate')}-{row.get('group')}"
-                if key in seen:
-                    continue
-                seen.add(key)
-                out.append(row)
+            # Skip weekends — ISS openpositions by date often stalls on non-sessions.
+            if cur.weekday() < 5:
+                try:
+                    rows = self.daily_open_positions(
+                        asset, trade_date=cur.isoformat(), request_timeout=4.0
+                    )
+                except Exception:  # noqa: BLE001
+                    rows = []
+                for row in rows:
+                    key = f"{row.get('tradedate')}-{row.get('group')}"
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    out.append(row)
             cur += timedelta(days=1)
             if len(seen) > 80:
                 break
@@ -386,12 +411,22 @@ class MoexClient:
         payload = self._get_json(url, params)
         return self._table(payload, "futoi")
 
-    def daily_open_positions(self, asset: str = "Si", trade_date: str | None = None) -> list[dict[str, Any]]:
+    def daily_open_positions(
+        self,
+        asset: str = "Si",
+        trade_date: str | None = None,
+        request_timeout: float | None = None,
+    ) -> list[dict[str, Any]]:
         url = f"{ISS_BASE}/statistics/engines/futures/markets/forts/openpositions/{asset}.json"
         params: dict[str, Any] = {"iss.meta": "off"}
         if trade_date:
             params["date"] = trade_date
-        payload = self._get_json(url, params)
+        payload = self._get_json(
+            url,
+            params,
+            tries=1 if request_timeout is not None else 4,
+            request_timeout=request_timeout,
+        )
         rows = self._table(payload, "open_positions")
         for row in rows:
             row["group"] = "FIZ" if int(row.get("is_fiz") or 0) == 1 else "YUR"

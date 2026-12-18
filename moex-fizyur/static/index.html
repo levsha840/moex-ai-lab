@@ -150,7 +150,7 @@
     #barTip {
       display:none; position:absolute; z-index:40; pointer-events:none;
       background:#121a22; border:1px solid var(--line); border-radius:8px;
-      padding:.45rem .55rem; font:11px/1.35 ui-monospace,monospace; min-width:300px; max-width:380px;
+      padding:.45rem .55rem; font:10.5px/1.35 ui-monospace,monospace; min-width:340px; max-width:520px;
       box-shadow:0 8px 28px rgba(0,0,0,.45);
     }
     #barTip.show { display:block; }
@@ -461,7 +461,7 @@
         vertLine:{ color:"#dce6ef", width:1, style:0, visible:true, labelVisible:false },
         horzLine:{ color:"#89a0b3", width:1, style:2, visible:true, labelVisible:true },
       },
-      timeScale:{ timeVisible:true, secondsVisible:false, borderColor:"#1c2834", rightOffset:4, barSpacing:8, minBarSpacing:3, visible:true },
+      timeScale:{ timeVisible:true, secondsVisible:false, borderColor:"#1c2834", rightOffset:4, barSpacing:5, minBarSpacing:2, visible:true },
       leftPriceScale:{ visible:false, borderVisible:false },
       rightPriceScale:{ borderColor:"#1c2834", minimumWidth:SCALE_W, scaleMargins:{ top:0.08, bottom:0.18 } },
       handleScroll:{ mouseWheel:true, pressedMouseMove:true, horzTouchDrag:true },
@@ -479,10 +479,12 @@
       timeScale:{ ...dark.timeScale, visible:false },
       rightPriceScale:{ borderColor:"#1c2834", minimumWidth:SCALE_W, scaleMargins:{ top:0.1, bottom:0.05 } },
     });
+    // Тонкие свечи как у Трубина — метки Ф/Ю читаются первыми
     const candleSeries = priceChart.addCandlestickSeries({
       upColor:"#26a69a", downColor:"#ef5350",
       borderUpColor:"#26a69a", borderDownColor:"#ef5350",
       wickUpColor:"#26a69a", wickDownColor:"#ef5350",
+      borderVisible:true,
     });
     const volSeries = priceChart.addHistogramSeries({
       priceFormat:{ type:"volume" }, priceScaleId:"",

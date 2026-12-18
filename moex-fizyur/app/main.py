@@ -79,7 +79,7 @@ a{{color:#7dd3fc}} button,a.btn{{display:inline-block;margin-top:1rem;padding:.7
 <body>{body}<p><a href="/setup">← назад</a> · <a href="/">терминал</a></p></body></html>"""
 
 
-app = FastAPI(title="MOEX · торговля ФИЗ/ЮР", version="1.3.2")
+app = FastAPI(title="MOEX · торговля ФИЗ/ЮР", version="1.3.6")
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -800,14 +800,18 @@ def terminal(
     requested_till = day or date.today().isoformat()
     timeframe = tf if tf in TIMEFRAMES else "5"
     history_days = days or DEFAULT_HISTORY_DAYS.get(timeframe, 7)
-    # Even with saved creds, paid FUTOI may 401 — keep a free fallback day (~14–15 calendar days).
+    # Free ISS FUTOI lags ~14–15 calendar days; keep that anchor for unauth / 401 fallback.
+    # When live ALGOPACK token works (delay=0), do NOT inflate the window — large FUTOI
+    # ranges are multi-minute and freeze the chart at «загрузка 60…».
     free_delay = 15 if client.free_futoi_delay_days == 0 else client.free_futoi_delay_days
     last_free_futoi_day = (date.today() - timedelta(days=free_delay)).isoformat()
-    # Hour+ series can cover the delayed FUTOI window in one fetch. 1m-based TF cannot
-    # (ISS times out), so those get a second short slice ending on the free day.
-    if _TF_SOURCE_INTERVAL.get(timeframe, 1) != 1:
+    # Hour+ free-only: expand candles so one fetch covers the delayed FUTOI window.
+    if (not client.has_credentials) and _TF_SOURCE_INTERVAL.get(timeframe, 1) != 1:
         lag_days = max(0, (date.fromisoformat(requested_till) - date.fromisoformat(last_free_futoi_day)).days)
         history_days = max(history_days, lag_days + DEFAULT_HISTORY_DAYS.get(timeframe, 7))
+    # Cap authenticated FUTOI/candle window — ALGOPACK slows hard past ~7–8 days.
+    if client.has_credentials and days is None:
+        history_days = min(history_days, 7)
     # Candles always go to requested day (live chart). FUTOI may need clamp / fallback.
     till_date = requested_till
     free_futoi_only = False
@@ -953,11 +957,9 @@ def terminal(
         market = {}
         security = {}
 
-    try:
-        cot_from = (date.fromisoformat(chart_till) - timedelta(days=min(history_days, 8))).isoformat()
-        cot = cot_from_history(client.daily_open_positions_history(ticker, cot_from, chart_till))
-    except Exception:  # noqa: BLE001
-        pass
+    # COT history is optional and was freezing the chart (ISS openpositions-by-date stalls).
+    # Skip in the hot path; desk/crisis can still compute it elsewhere if needed.
+    cot = {"series": [], "last": None, "delta_week": None}
 
     timeline = layers.get("timeline") or []
     for row in timeline:
@@ -968,56 +970,12 @@ def terminal(
         extra_series["yur_net"].append({"time": ts, "value": row.get("yur_net") or 0})
         extra_series["conflict"].append({"time": ts, "value": row.get("conflict_score") or 50})
 
-    if client.algopack_token:
-        try:
-            stats_rows = client.tradestats(secid, from_date, chart_till)
-            for row in stats_rows:
-                ts = _to_ts(f"{row.get('tradedate')} {str(row.get('tradetime') or '00:00:00')[:8]}")
-                if ts is None:
-                    continue
-                vol_b = float(row.get("vol_b") or 0)
-                vol_s = float(row.get("vol_s") or 0)
-                extra_series["delta"].append({"time": ts, "value": vol_b - vol_s, "disb": row.get("disb")})
-                extra_series["oi"].append({"time": ts, "value": float(row.get("oi_close") or 0)})
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            hi2_rows = client.hi2(secid, from_date, chart_till)
-            by_t: dict[int, float] = {}
-            for row in hi2_rows:
-                if str(row.get("metric")) != "hhi_agressive":
-                    continue
-                ts = _to_ts(f"{row.get('tradedate')} {str(row.get('tradetime') or '00:00:00')[:8]}")
-                if ts is None:
-                    continue
-                by_t[ts] = float(row.get("value") or 0)
-            extra_series["hi2"] = [{"time": t, "value": v} for t, v in sorted(by_t.items())]
-            if extra_series["hi2"]:
-                hi2_latest = extra_series["hi2"][-1]
-        except Exception:  # noqa: BLE001
-            pass
-
+    # tradestats / hi2 / spot-basis намеренно не в hot-path terminal:
+    # ALGOPACK/ISS на них часто висит 30–60s и оставляет UI на «загрузка 60…».
+    # Метки Ф/Ю идут из FUTOI; дельту/базис можно вернуть отдельным лёгким poll.
     spot_pair = SPOT_MAP.get(ticker)
     if spot_pair:
-        spot_secid, mult = spot_pair
-        try:
-            spot_raw = client.currency_candles(spot_secid, from_date, chart_till, interval=60)
-            spot_pts = []
-            for row in spot_raw:
-                ts = _to_ts(str(row.get("begin") or "")[:19])
-                if ts is None:
-                    continue
-                spot_pts.append((ts, float(row["close"]) * mult))
-            if spot_pts and chart_candles:
-                si = 0
-                for c in chart_candles:
-                    while si + 1 < len(spot_pts) and spot_pts[si + 1][0] <= c["time"]:
-                        si += 1
-                    extra_series["basis"].append({"time": c["time"], "value": round(c["close"] - spot_pts[si][1], 2)})
-                last_spot = spot_pts[-1][1] / mult
-                spot_info = {"secid": spot_secid, "last": last_spot, "mult": mult, "basis": extra_series["basis"][-1]["value"] if extra_series["basis"] else None}
-        except Exception:  # noqa: BLE001
-            pass
+        spot_info = {"secid": spot_pair[0], "last": None, "mult": spot_pair[1], "basis": None}
 
     try:
         backtest = backtest_conflict(timeline, bars)
