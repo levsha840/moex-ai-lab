@@ -239,37 +239,38 @@
       html, body { height:100%; height:100dvh; }
       body { padding-bottom:env(safe-area-inset-bottom, 0); }
       .toolbar {
-        gap:.28rem .22rem; padding:.35rem .45rem calc(.3rem + env(safe-area-inset-top, 0));
+        gap:.35rem .3rem; padding:.4rem .5rem;
+        padding-top:calc(.4rem + env(safe-area-inset-top, 0));
         position:sticky; top:0; z-index:20;
       }
-      .sym-btn { padding:.4rem .55rem; font-size:.9rem; }
+      .sym-btn { padding:.45rem .55rem; font-size:.92rem; }
       .mode .tab, .tf, .volf button, .tog, .chk, button.primary {
-        min-height:36px; padding:.35rem .5rem; font-size:.78rem;
+        min-height:40px; padding:.4rem .55rem; font-size:.8rem;
       }
-      .mode { width:100%; order:3; }
+      .mode { width:100%; order:5; }
       .mode .tab { flex:1; text-align:center; }
-      #tfGroup { width:100%; order:4; justify-content:space-between; }
+      #tfGroup { width:100%; order:6; display:flex !important; justify-content:stretch; gap:.15rem; }
       #tfGroup .tf { flex:1; min-width:0; text-align:center; }
-      .volf { order:2; }
-      .chk { order:2; }
-      #ohlc, #livePill { display:none; }
-      #status { max-width:100%; order:10; flex:1 1 100%; white-space:normal; font-size:.68rem; }
+      .volf { order:3; }
+      .chk { order:3; }
+      #openOpt, #togDock, #togMore { order:4; }
+      #ohlc, #livePill, .legend .hint { display:none; }
+      #status { max-width:100%; order:20; flex:1 1 100%; white-space:normal; font-size:.68rem; line-height:1.3; }
       .spacer { display:none; }
-      .legend { padding:.22rem .5rem; gap:.25rem .55rem; font-size:.68rem; }
-      .legend .hint { flex:1 1 100%; }
-      .trade-strip { padding:.35rem .5rem; gap:.35rem; }
-      .trade-strip .verdict { font-size:.8rem; }
-      .trade-strip .meta { flex:1 1 100%; font-size:.68rem; }
+      .legend { padding:.2rem .5rem; gap:.3rem .6rem; font-size:.7rem; }
+      .trade-strip { padding:.4rem .5rem; gap:.4rem; }
+      .trade-strip .verdict { font-size:.82rem; }
+      .trade-strip .meta { flex:1 1 140px; font-size:.7rem; }
       .layout { flex-direction:column; }
       body.dock-on .side {
-        display:flex; width:100%; max-height:38vh; border-left:none;
+        display:flex; width:100%; max-height:36vh; border-left:none;
         border-top:1px solid var(--line); order:2;
       }
-      .charts-stack { order:1; min-height:52vh; flex:1 1 auto; }
+      .charts-stack { order:1; min-height:0; flex:1 1 auto; }
       #barTip {
         min-width:0; width:min(96vw,420px); max-width:96vw;
-        left:2vw !important; right:2vw; font-size:10px;
-        max-height:48vh; overflow:auto;
+        left:2vw !important; font-size:10px;
+        max-height:46vh; overflow:auto;
       }
       #barTip table { font-size:9.5px; }
       .opt-win {
@@ -280,14 +281,12 @@
       .opt-win.show-chain .opt-board { border-right:none; border-bottom:1px solid var(--line); max-height:40vh; }
       .picker { top:0; left:0; transform:none; width:100vw; max-height:100dvh; border-radius:0; height:100dvh; }
       .desk { grid-template-columns:repeat(2,minmax(0,1fr)); }
-      .more-panel { gap:.3rem; }
-      .hud .px, .px { font-size:.9rem; }
+      .more-panel select, .more-panel input[type=date] { min-height:40px; font-size:16px; }
     }
     @media (max-width: 480px) {
-      .mode .tab { padding:.35rem .28rem; font-size:.72rem; }
-      .chk { font-size:.72rem; padding:.12rem .2rem; }
-      body.dock-on .side { max-height:34vh; }
-      .charts-stack { min-height:48vh; }
+      .mode .tab { padding:.38rem .22rem; font-size:.72rem; }
+      .chk { font-size:.74rem; }
+      body.dock-on .side { max-height:32vh; }
     }
   </style>
 </head>
