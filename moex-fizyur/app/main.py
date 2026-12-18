@@ -79,7 +79,7 @@ a{{color:#7dd3fc}} button,a.btn{{display:inline-block;margin-top:1rem;padding:.7
 <body>{body}<p><a href="/setup">← назад</a> · <a href="/">терминал</a></p></body></html>"""
 
 
-app = FastAPI(title="MOEX · торговля ФИЗ/ЮР", version="1.3.1")
+app = FastAPI(title="MOEX · торговля ФИЗ/ЮР", version="1.3.2")
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

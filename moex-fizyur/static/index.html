@@ -275,7 +275,7 @@
     <span><i class="dotf" style="background:#26c281;color:#062214">Ф</i>/<i class="dotf" style="background:#26c281;color:#062214">Ю</i>лонг</span>
     <span><i class="dotf" style="background:#ef5350;color:#fff">Ф</i>/<i class="dotf" style="background:#ef5350;color:#fff">Ю</i>шорт</span>
     <span><i class="dotf" style="background:#94a3b8;color:#fff;border-radius:2px">□</i>закрытие</span>
-    <span class="hint">Как Cluster Search: один крупный кружок на бар · hover «Уровни бара».</span>
+    <span class="hint">Как у Трубина: кружок Ф/Ю + размер · hover «Уровни бара».</span>
   </div>
   <div class="more-panel" id="morePanel">
     <span class="bbo" id="bbo"></span>
@@ -1366,19 +1366,21 @@
         index[t].events.push(detail);
         if (!index[t].top || score > index[t].top._score) index[t].top = detail;
         const who = isYur ? "Ю" : "Ф";
-        // Trubin-like: green=long open, red=short open; close = muted square
+        // Как на видео: зелёный=лонг, красный=шорт; буква Ф/Ю; рядом размер
         const color = isClose
           ? (isYur ? "#b45309" : "#94a3b8")
-          : (isShort ? "#ef5350" : "#26c281");
+          : (isShort ? "#ef5350" : "#26a69a");
         let position = isShort ? "aboveBar" : "belowBar";
         if (isClose) position = isShort ? "belowBar" : "aboveBar";
-        const size = ctr >= (minCtr || 1000) * 10 ? 2 : 1;
+        const size = ctr >= (minCtr || 1000) * 8 ? 2 : 1;
+        const kTxt = ctr >= 1000 ? (ctr >= 10000 ? Math.round(ctr / 1000) + "к" : (ctr / 1000).toFixed(1).replace(".0", "") + "к") : String(ctr);
+        const text = who + " " + (isClose ? "×" : (isShort ? "−" : "+")) + kTxt;
         const prev = byT.get(t);
         if (!prev || score >= prev._score) {
           byT.set(t, {
             time: t, position, color,
             shape: isClose ? "square" : "circle",
-            text: who,
+            text,
             size,
             _score: score,
             _ctr: ctr,
@@ -1922,15 +1924,27 @@
       const fla = tl.physic_long_accounts || 0, fsa = tl.physic_short_accounts || 0;
       const yla = tl.yur_long_accounts || 0, ysa = tl.yur_short_accounts || 0;
       // Как у Трубина: заголовок «Уровни бара», сверху крупная позиция на точке
-      const cards = events.slice(0, 4).map(eventCardHtml).join("");
+      const top = events[0];
+      const cards = events.slice(0, 3).map(eventCardHtml).join("");
+      // Колонки как у Трубина «Уровни бара»; вместо footprint Bid/Ask — FUTOI Δ по сторонам.
+      const face = top
+        ? `${top.action === "close" ? "закр" : "откр"} ${top.who} ${top.side === "short" ? "шорт" : "лонг"}`
+        : "—";
+      const share = top && (Math.abs(fl) + Math.abs(fs) + Math.abs(yl) + Math.abs(ys))
+        ? Math.round(top.contracts / Math.max(Math.abs(fl) + Math.abs(fs) + Math.abs(yl) + Math.abs(ys), 1) * 100)
+        : null;
       return `<h4>Уровни бара · ${stamp}</h4>
         ${cards || `<div class="stat">крупных Ф/Ю ≥${state.volFilter || 0}к на баре нет</div>`}
         <table>
-          <tr><th>Цена</th><th>Ф L Δ</th><th>Ф S Δ</th><th>Ю L Δ</th><th>Ю S Δ</th></tr>
+          <tr><th>Цена</th><th>Σ Δ</th><th>Ф L</th><th>Ф S</th><th>Ю L</th><th>Ю S</th><th>ΔOI</th><th>Лицо</th><th>Доля</th></tr>
           <tr>
             <td>${fmtPx(c?.close)}</td>
+            <td>${fmtSignedCtr(Math.abs(fl)+Math.abs(fs)+Math.abs(yl)+Math.abs(ys))}</td>
             <td class="f">${fmtSignedCtr(fl)}</td><td class="u">${fmtSignedCtr(fs)}</td>
             <td class="f">${fmtSignedCtr(yl)}</td><td class="u">${fmtSignedCtr(ys)}</td>
+            <td>${fmtSignedCtr((fl+yl)-(fs+ys))}</td>
+            <td class="who">${face}</td>
+            <td>${share != null ? share + "%" : "—"}</td>
           </tr>
         </table>
         <table>
@@ -1938,7 +1952,7 @@
           <tr><td class="who"><span class="face f">Ф</span></td><td>${fmtSignedCtr(fla)}</td><td>${fmtSignedCtr(fsa)}</td><td>${fmt(tl.fiz_net)}</td></tr>
           <tr><td class="who"><span class="face u">Ю</span></td><td>${fmtSignedCtr(yla)}</td><td>${fmtSignedCtr(ysa)}</td><td>${fmt(tl.yur_net)}</td></tr>
         </table>
-        <div class="stat">FUTOI Δ · круг откр · квадрат закр · порог ${state.volFilter || 0}к</div>`;
+        <div class="stat">как у Cluster Search · FUTOI Δ (не footprint Bid/Ask) · порог ${state.volFilter || 0}к</div>`;
     }
 
     function byTime(arr, t){ if(!arr) return null; let best=null; for(const x of arr){ if(x.time<=t) best=x; else break;} return best; }
