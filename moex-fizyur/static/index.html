@@ -1803,7 +1803,18 @@
           ${(d.levels||[]).slice(0,4).map(l=>`<div class="stat">${fmt(l.price)} · ${l.yur>l.fiz?"юр":"физ"}</div>`).join("") || "<div class='stat'>—</div>"}
         </div>
         ${(a.points||[]).length ? `<div class="block"><h3>Идея</h3><ul class="points">${a.points.map(p=>`<li>${p}</li>`).join("")}</ul></div>` : ""}
-        ${bt.trades ? `<div class="block"><h3>Против толпы</h3><div class="stat">${bt.trades} входов${wr}<br>${fmt(bt.net)} пунктов</div></div>` : ""}`;
+        ${bt.trades ? `<div class="block"><h3>Против толпы</h3><div class="stat">${bt.trades} входов${wr}<br>${fmt(bt.net)} пунктов</div></div>` : ""}
+        ${(() => {
+          const pb = d.playbook || {};
+          const best = pb.best;
+          if (!best || !best.trades) return "";
+          const wrp = best.winrate == null ? "" : `${Math.round(best.winrate * 100)}%`;
+          return `<div class="block"><h3>Playbook</h3>
+            <div class="stat">${best.title || best.id}</div>
+            <div class="stat">${best.trades} сд. · WR ${wrp} · net ${fmt(best.net)}</div>
+            <div class="side-note">${best.thesis || ""}</div>
+          </div>`;
+        })()}`;
       const b=$("banner");
       if (d.banner){
         b.innerHTML = `${d.banner} · <a class="link" href="#" id="bannerCrisis">открыть график позиций (Кризис, free ISS)</a>`;

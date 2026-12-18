@@ -41,6 +41,7 @@ from app.options import (
 from app.signal import live_signal, load_ideas, save_idea
 from app.timeutil import msk_now, msk_wall_now, wall_ts
 from app import crisis as crisis_audit
+from app.patterns import backtest_playbook, live_pattern_hits
 from app.yur_follow import follow_large_player
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
@@ -79,7 +80,7 @@ a{{color:#7dd3fc}} button,a.btn{{display:inline-block;margin-top:1rem;padding:.7
 <body>{body}<p><a href="/setup">← назад</a> · <a href="/">терминал</a></p></body></html>"""
 
 
-app = FastAPI(title="MOEX · торговля ФИЗ/ЮР", version="1.3.7")
+app = FastAPI(title="MOEX · торговля ФИЗ/ЮР", version="1.3.8")
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -986,6 +987,13 @@ def terminal(
     except Exception:  # noqa: BLE001
         strategy = {"id": "conflict_straddle", "trades": 0, "error": "strategy failed"}
 
+    try:
+        cluster_marks = _markers(layers.get("clusters") or [])
+        playbook = backtest_playbook(cluster_marks, chart_candles)
+        playbook["live_hits"] = live_pattern_hits(cluster_marks, chart_candles)
+    except Exception as exc:  # noqa: BLE001
+        playbook = {"patterns": [], "working": [], "best": None, "error": str(exc)}
+
     last_price = chart_candles[-1]["close"] if chart_candles else None
     delta_last = extra_series["delta"][-1]["value"] if extra_series["delta"] else None
     analysis = build_analysis(
@@ -1050,6 +1058,7 @@ def terminal(
         "cot": cot,
         "market": market,
         "backtest": backtest,
+        "playbook": playbook,
         "strategy": {
             **{k: v for k, v in strategy.items() if k not in ("trades_all", "trades")},
             "n": int(strategy.get("trades") or 0) if not isinstance(strategy.get("trades"), list) else len(strategy.get("trades") or []),
