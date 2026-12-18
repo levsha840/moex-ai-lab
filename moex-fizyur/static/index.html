@@ -234,6 +234,61 @@
     #crChart { width:100%; height:100%; }
     .cr-legend { display:flex; flex-wrap:wrap; gap:.55rem 1rem; margin:.35rem 0 .15rem; font-size:.72rem; color:var(--muted); }
     .cr-legend i { display:inline-block; width:12px; height:3px; border-radius:1px; margin-right:.28rem; vertical-align:middle; }
+    /* —— mobile —— */
+    @media (max-width: 820px) {
+      html, body { height:100%; height:100dvh; }
+      body { padding-bottom:env(safe-area-inset-bottom, 0); }
+      .toolbar {
+        gap:.28rem .22rem; padding:.35rem .45rem calc(.3rem + env(safe-area-inset-top, 0));
+        position:sticky; top:0; z-index:20;
+      }
+      .sym-btn { padding:.4rem .55rem; font-size:.9rem; }
+      .mode .tab, .tf, .volf button, .tog, .chk, button.primary {
+        min-height:36px; padding:.35rem .5rem; font-size:.78rem;
+      }
+      .mode { width:100%; order:3; }
+      .mode .tab { flex:1; text-align:center; }
+      #tfGroup { width:100%; order:4; justify-content:space-between; }
+      #tfGroup .tf { flex:1; min-width:0; text-align:center; }
+      .volf { order:2; }
+      .chk { order:2; }
+      #ohlc, #livePill { display:none; }
+      #status { max-width:100%; order:10; flex:1 1 100%; white-space:normal; font-size:.68rem; }
+      .spacer { display:none; }
+      .legend { padding:.22rem .5rem; gap:.25rem .55rem; font-size:.68rem; }
+      .legend .hint { flex:1 1 100%; }
+      .trade-strip { padding:.35rem .5rem; gap:.35rem; }
+      .trade-strip .verdict { font-size:.8rem; }
+      .trade-strip .meta { flex:1 1 100%; font-size:.68rem; }
+      .layout { flex-direction:column; }
+      body.dock-on .side {
+        display:flex; width:100%; max-height:38vh; border-left:none;
+        border-top:1px solid var(--line); order:2;
+      }
+      .charts-stack { order:1; min-height:52vh; flex:1 1 auto; }
+      #barTip {
+        min-width:0; width:min(96vw,420px); max-width:96vw;
+        left:2vw !important; right:2vw; font-size:10px;
+        max-height:48vh; overflow:auto;
+      }
+      #barTip table { font-size:9.5px; }
+      .opt-win {
+        width:100vw; height:100dvh; max-height:100dvh; left:0; top:0;
+        transform:none; border-radius:0; border:none;
+      }
+      .opt-win.show-chain .opt-win-body { grid-template-columns:1fr; }
+      .opt-win.show-chain .opt-board { border-right:none; border-bottom:1px solid var(--line); max-height:40vh; }
+      .picker { top:0; left:0; transform:none; width:100vw; max-height:100dvh; border-radius:0; height:100dvh; }
+      .desk { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .more-panel { gap:.3rem; }
+      .hud .px, .px { font-size:.9rem; }
+    }
+    @media (max-width: 480px) {
+      .mode .tab { padding:.35rem .28rem; font-size:.72rem; }
+      .chk { font-size:.72rem; padding:.12rem .2rem; }
+      body.dock-on .side { max-height:34vh; }
+      .charts-stack { min-height:48vh; }
+    }
   </style>
 </head>
 <body>
@@ -2171,7 +2226,22 @@
     if (params.get("dock") === "0") state.dockOn = false;
     if (params.get("more") === "1") state.moreOn = true;
     if (params.get("filter")) state.volFilter = Number(params.get("filter")) || 0;
+    // На телефоне — полный график, выводы снизу по кнопке
+    const isNarrow = window.matchMedia("(max-width: 820px)").matches;
+    if (isNarrow && params.get("dock") !== "1") state.dockOn = false;
+    if (isNarrow) {
+      document.body.classList.add("is-mobile");
+      try {
+        priceChart.applyOptions({
+          handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
+          handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+        });
+      } catch (_) {}
+    }
     applyChrome();
+    window.addEventListener("resize", () => {
+      relayoutCharts();
+    });
     syncVolFilterBtns();
     loadInstruments().then(() => {
       refreshWatch();

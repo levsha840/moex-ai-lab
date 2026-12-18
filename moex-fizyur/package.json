@@ -1,0 +1,13 @@
+{
+  "name": "moex-fizyur",
+  "private": true,
+  "version": "1.3.6",
+  "description": "MOEX FIZ/YUR trader terminal",
+  "scripts": {
+    "start": "python3 -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}",
+    "dev": "python3 -m uvicorn app.main:app --host 127.0.0.1 --port 8080 --reload"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
