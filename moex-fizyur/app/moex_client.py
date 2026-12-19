@@ -282,14 +282,20 @@ class MoexClient:
     def _option_calc(self, path: str, params: dict[str, Any] | None = None) -> Any:
         """Public ISS option-calc JSON API (do not rewrite to ALGOPACK)."""
         url = f"{ISS_BASE}/apps/option-calc/v1/{path.lstrip('/')}"
-        resp = self._client.get(
-            url,
-            params=params,
-            headers={"Accept": "application/json"},
-            timeout=30.0,
-        )
-        resp.raise_for_status()
-        return resp.json()
+        last_exc: Exception | None = None
+        for client in (self._client, self._insecure_client):
+            try:
+                resp = client.get(
+                    url,
+                    params=params,
+                    headers={"Accept": "application/json"},
+                    timeout=30.0,
+                )
+                resp.raise_for_status()
+                return resp.json()
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+        raise last_exc or RuntimeError("option-calc failed")
 
     def option_series(self, asset: str) -> list[dict[str, Any]]:
         data = self._option_calc(f"assets/{asset}/optionseries")

@@ -41,6 +41,8 @@ from app.options import (
 from app.signal import live_signal, load_ideas, save_idea
 from app.timeutil import msk_now, msk_wall_now, wall_ts
 from app import crisis as crisis_audit
+from app.combo import EQUITY_DEFAULT, build_combo_plan
+from app import combo_trader
 from app.patterns import backtest_playbook, live_pattern_hits
 from app.yur_follow import follow_large_player
 
@@ -80,7 +82,17 @@ a{{color:#7dd3fc}} button,a.btn{{display:inline-block;margin-top:1rem;padding:.7
 <body>{body}<p><a href="/setup">← назад</a> · <a href="/">терминал</a></p></body></html>"""
 
 
-app = FastAPI(title="MOEX · торговля ФИЗ/ЮР", version="1.3.8")
+app = FastAPI(title="MOEX · торговля ФИЗ/ЮР", version="1.3.9")
+
+
+@app.on_event("startup")
+def _start_combo_trader() -> None:
+    combo_trader.start_background()
+
+
+@app.on_event("shutdown")
+def _stop_combo_trader() -> None:
+    combo_trader.stop_background()
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -685,6 +697,23 @@ def paper_close(ticker: str | None = Query(default=None), secid: str | None = Qu
     return paper_book.mark_account(acc, marks)
 
 
+@app.post("/api/paper/reset")
+def paper_reset(capital: float = Query(default=paper_book.DEFAULT_CAPITAL, ge=10_000, le=10_000_000)) -> dict:
+    acc = paper_book.reset_account(capital)
+    return paper_book.mark_account(acc, {})
+
+
+@app.get("/api/combo/status")
+def combo_status() -> dict:
+    return combo_trader.status_payload(get_client())
+
+
+@app.post("/api/combo/enable")
+def combo_enable(enabled: bool = Query(default=True)) -> dict:
+    combo_trader.set_enabled(enabled)
+    return combo_trader.status_payload(get_client())
+
+
 @app.get("/api/instruments")
 def instruments() -> dict:
     client = get_client()
@@ -991,6 +1020,21 @@ def terminal(
         cluster_marks = _markers(layers.get("clusters") or [])
         playbook = backtest_playbook(cluster_marks, chart_candles)
         playbook["live_hits"] = live_pattern_hits(cluster_marks, chart_candles)
+        go = float(security.get("INITIALMARGIN") or 0) or None
+        try:
+            paper_marked = paper_book.mark_account(paper_book.load_account(), {})
+            equity = float(paper_marked.get("equity") or EQUITY_DEFAULT)
+            drawdown = float(paper_marked.get("drawdown") or 0)
+        except Exception:  # noqa: BLE001
+            equity, drawdown = EQUITY_DEFAULT, 0.0
+        playbook["combo"] = build_combo_plan(
+            chart_candles,
+            playbook["live_hits"],
+            equity=equity,
+            go=go,
+            drawdown=drawdown,
+        )
+        playbook["combo_trader"] = combo_trader.status_payload()
     except Exception as exc:  # noqa: BLE001
         playbook = {"patterns": [], "working": [], "best": None, "error": str(exc)}
 

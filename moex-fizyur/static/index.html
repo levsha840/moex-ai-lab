@@ -1669,7 +1669,7 @@
       state.paper = data;
       const pos = (data.positions || []).find(p => p.ticker === state.ticker || p.secid === state.data?.secid);
       if (!pos) {
-        $("posLine").textContent = `нет позиции · Σ ${fmtPx(data.equity)} ₽`;
+        $("posLine").textContent = `вирт. счёт ${fmtPx(data.equity)} ₽ · нет позиции`;
         return;
       }
       const side = pos.qty > 0 ? "лонг" : "шорт";
@@ -1813,6 +1813,37 @@
             <div class="stat">${best.title || best.id}</div>
             <div class="stat">${best.trades} сд. · WR ${wrp} · net ${fmt(best.net)}</div>
             <div class="side-note">${best.thesis || ""}</div>
+          </div>`;
+        })()}
+        ${(() => {
+          const c = (d.playbook || {}).combo;
+          if (!c) return "";
+          const opt = c.option;
+          const hit = c.hit || {};
+          const side = c.action === "long" ? "лонг" : c.action === "short" ? "шорт" : "ждать";
+          return `<div class="block"><h3>Комбо</h3>
+            <div class="stat">${c.title || "ждать"}</div>
+            <div class="stat">режим ${c.regime?.title || "—"} · лоты ${c.planned_lots ?? "—"} · ГО ${fmt(c.go)}</div>
+            <div class="stat">ATR ${c.atr ?? "—"} · депозит ${fmt(c.equity)} · стоп ${c.stop_pts} пт${c.stop_price ? " @ " + fmt(c.stop_price) : ""}</div>
+            ${hit.contracts ? `<div class="stat">сигнал ${side} · Ю ${fmt(hit.contracts)}</div>` : `<div class="side-note">нет свежего core-сигнала</div>`}
+            ${opt ? `<div class="stat">${opt.kind} ${fmt(opt.strike)} ×${opt.qty} · ${opt.tenor}</div>` : `<div class="side-note">опционы не добавлять</div>`}
+            <div class="side-note">${c.regime?.why || ""}</div>
+          </div>`;
+        })()}
+        ${(() => {
+          const tr = (d.playbook || {}).combo_trader || {};
+          const acc = tr.account || state.paper || {};
+          const pos = (acc.positions || []).map(p => {
+            const side = p.qty > 0 ? "лонг" : "шорт";
+            return `${p.kind === "option" ? "опц" : "fut"} ${side} ${Math.abs(p.qty)} ${p.secid} @ ${fmtPx(p.avg)} · ${p.upnl>=0?"+":""}${fmtPx(p.upnl||0)}`;
+          }).join("<br>") || "нет позиции";
+          return `<div class="block"><h3>Виртуальный счёт</h3>
+            <div class="stat">equity ${fmt(acc.equity)} ₽ · free ${fmt(acc.free)} ₽</div>
+            <div class="stat">старт ${fmt(acc.capital)} · realized ${fmt(acc.realized)} · DD ${Math.round((acc.drawdown||0)*1000)/10}%</div>
+            <div class="stat">${pos}</div>
+            <div class="side-note">${tr.enabled ? "автоторговля paper включена" : "автоторговля на паузе"} · ${tr.last_action || "ожидание"}</div>
+            ${tr.last_error ? `<div class="side-note">${tr.last_error}</div>` : ""}
+            <div class="side-note">Заявка на биржу не уходит. Данные MOEX live/ISS.</div>
           </div>`;
         })()}`;
       const b=$("banner");
@@ -2199,6 +2230,7 @@
     $("btnBuy").onclick = () => paperOrder("buy").catch(showErr);
     $("btnSell").onclick = () => paperOrder("sell").catch(showErr);
     $("btnFlat").onclick = () => paperClose().catch(showErr);
+    setInterval(() => { refreshPaper().catch(() => {}); }, 15000);
     $("takeSignal").onclick = () => takeSignal().catch(showErr);
     $("togJournal").onclick = () => {
       $("journal").classList.toggle("open");
