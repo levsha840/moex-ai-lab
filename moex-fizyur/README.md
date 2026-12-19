@@ -27,6 +27,22 @@ pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8080
 ```
 
+## Постоянный хостинг
+
+Терминал нужен как always-on процесс: фоновый paper-трейдер опрашивает MOEX и пишет виртуальный счёт на диск.
+
+```bash
+docker build -t moex-si-terminal .
+docker run -d --restart unless-stopped -p 8080:8080 \
+  -v moex-terminal-data:/data \
+  -e MOEX_ALGOPACK_TOKEN \
+  -e MOEX_HOSTED=1 \
+  -e DATA_DIR=/data \
+  moex-si-terminal
+```
+
+Проверка: `GET /api/health`. На хостинге `/setup` не принимает token — его задают переменной `MOEX_ALGOPACK_TOKEN`. Живые заявки остаются выключенными.
+
 http://127.0.0.1:8080 · `/?view=crisis` · `/?desk=1&more=1`
 
 Без ALGOPACK: **цена live за сегодня**, метки Ф/Ю free ISS с задержкой ~14–15д. Token: `/setup` — Ф/Ю за сегодня.

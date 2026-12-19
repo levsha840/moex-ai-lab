@@ -50,6 +50,16 @@ ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(ENV_PATH)
 
 
+def hosted_mode() -> bool:
+    return os.getenv("MOEX_HOSTED", "").strip().lower() in {"1", "true", "yes"}
+
+
+def require_setup_write() -> None:
+    """Hosted deploys take MOEX secrets from the host environment, not from a public form."""
+    if hosted_mode():
+        raise HTTPException(403, "на хостинге token задаётся в переменных окружения")
+
+
 def save_env(login: str, password: str, token: str = "") -> None:
     lines = []
     if ENV_PATH.exists():
@@ -363,6 +373,7 @@ def setup_login_page() -> str:
 
 @app.post("/api/setup/token")
 def setup_token_api(token: str = Form(...)) -> dict:
+    require_setup_write()
     if not token.strip():
         raise HTTPException(400, "token required")
     save_env("", "", token)
@@ -378,6 +389,7 @@ def setup_save(
     password: str = Form(""),
     token: str = Form(""),
 ) -> str:
+    require_setup_write()
     if mode == "token":
         if not token.strip():
             return _setup_html("Ошибка", "<p class='err'>Вставь ALGOPACK token.</p>")
@@ -429,6 +441,7 @@ def health() -> dict:
         "crisis_auth": "public ISS openpositions + ALGOPACK FUTOI when token set",
         "live": True,
         "execution": "paper",
+        "hosted": hosted_mode(),
         "msk_now": msk_now().strftime("%Y-%m-%d %H:%M:%S"),
     }
 

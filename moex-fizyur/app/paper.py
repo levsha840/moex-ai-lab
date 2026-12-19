@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from pathlib import Path
 from threading import Lock
 from typing import Any
 
-STORE = Path(__file__).resolve().parent.parent / "data" / "paper.json"
+from app.paths import data_file
+
+STORE = data_file("paper.json")
 _LOCK = Lock()
 
 

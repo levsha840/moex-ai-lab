@@ -1,0 +1,24 @@
+# Always-on paper terminal. Attach a persistent disk so the virtual account survives restarts.
+services:
+  - type: web
+    name: moex-si-terminal
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: terminal-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: MOEX_HOSTED
+        value: "1"
+      - key: DATA_DIR
+        value: /data
+      - key: MOEX_ENABLE_LIVE_TRADING
+        value: "false"
+      - key: T_INVEST_EXECUTE
+        value: "false"
+      - key: MOEX_ALGOPACK_TOKEN
+        sync: false

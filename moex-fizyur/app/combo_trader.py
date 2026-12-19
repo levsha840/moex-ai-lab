@@ -5,7 +5,6 @@ import json
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 
 from app.combo import STOP_PTS, build_combo_plan
@@ -14,8 +13,9 @@ from app.options import asset_code_for, chain_rows
 from app.patterns import live_pattern_hits
 from app.timeutil import msk_now, wall_ts
 from app import paper as paper_book
+from app.paths import data_file
 
-STATE_PATH = Path(__file__).resolve().parent.parent / "data" / "combo_trader.json"
+STATE_PATH = data_file("combo_trader.json")
 _LOCK = threading.Lock()
 _THREAD: threading.Thread | None = None
 _STOP = threading.Event()
