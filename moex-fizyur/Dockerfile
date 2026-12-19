@@ -17,7 +17,6 @@ COPY app ./app
 COPY static ./static
 
 RUN mkdir -p /data
-VOLUME ["/data"]
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
