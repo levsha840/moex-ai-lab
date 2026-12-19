@@ -29,6 +29,8 @@ uvicorn app.main:app --host 0.0.0.0 --port 8080
 
 ## Постоянный хостинг
 
+Blueprint для Render лежит в корне репозитория: `render.yaml`. Сервис собирается из `moex-fizyur/`, ветка `cursor/combo-atm4-f589`, тариф starter, диск `/data`.
+
 Терминал нужен как always-on процесс: фоновый paper-трейдер опрашивает MOEX и пишет виртуальный счёт на диск.
 
 ```bash

@@ -1,11 +1,14 @@
-# Always-on paper terminal. Attach a persistent disk so the virtual account survives restarts.
+# Always-on Si terminal. The app lives in moex-fizyur/.
+# Deploy this branch until the combo PRs are merged into main.
 services:
   - type: web
     name: moex-si-terminal
     runtime: docker
+    rootDir: moex-fizyur
     dockerfilePath: ./Dockerfile
     dockerContext: .
     plan: starter
+    branch: cursor/combo-atm4-f589
     healthCheckPath: /api/health
     disk:
       name: terminal-data
