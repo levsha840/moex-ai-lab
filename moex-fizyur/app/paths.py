@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def data_dir() -> Path:
-    raw = (os.getenv("DATA_DIR") or "").strip()
+    raw = (os.getenv("DATA_DIR") or os.getenv("RAILWAY_VOLUME_MOUNT_PATH") or "").strip()
     path = Path(raw) if raw else ROOT / "data"
     path.mkdir(parents=True, exist_ok=True)
     return path
