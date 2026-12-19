@@ -95,6 +95,14 @@
     .side .brief.long { border-color:rgba(38,194,129,.35); }
     .side .brief.short { border-color:rgba(239,83,80,.35); }
     .side .brief.wait { color:var(--muted); }
+    .side .decision { padding:.5rem .55rem; border-radius:8px; border:1px solid var(--line); background:#121c26; margin:.15rem 0 .45rem; }
+    .side .decision.long { border-color:rgba(38,194,129,.45); }
+    .side .decision.short { border-color:rgba(239,83,80,.45); }
+    .side .decision .now { font-weight:800; font-size:.92rem; line-height:1.3; }
+    .side .decision.long .now { color:var(--long); }
+    .side .decision.short .now { color:#ff8a8a; }
+    .side .decision .row { margin-top:.28rem; font-size:.78rem; line-height:1.35; }
+    .side .decision .lbl { color:var(--muted); font-size:.68rem; letter-spacing:.04em; text-transform:uppercase; font-weight:700; }
     .side .side-note { color:var(--muted); font-size:.72rem; margin-top:.2rem; }
     .side .block { margin-top:.35rem; }
     .side ul.points { margin:.15rem 0 0; padding-left:1rem; color:var(--muted); font-size:.74rem; }
@@ -278,7 +286,8 @@
       .legend { padding:.2rem .5rem; gap:.3rem .6rem; font-size:.7rem; }
       .trade-strip { padding:.4rem .5rem; gap:.4rem; }
       .trade-strip .verdict { font-size:.82rem; }
-      .trade-strip .meta { flex:1 1 140px; font-size:.7rem; }
+      .trade-strip .meta { flex:1 1 100%; font-size:.72rem; line-height:1.35; order:3; }
+      .trade-strip .spacer { display:none; }
       .layout { flex-direction:column; }
       body.dock-on .side {
         display:flex; width:100%; max-height:28vh; border-left:none;
@@ -428,7 +437,8 @@
         </section>
       </div>
       <aside class="side" id="analysisDock">
-        <div class="dock-head">Выводы<div class="side-note">Вход вместе с юрлицами: живой FUTOI + опционная книга ФИЗ/ЮР. Пороги кризиса 28/32% — «Кризис» в «Ещё».</div></div>
+        <div class="dock-head">Выводы<div class="side-note">Сверху одно решение автомата: входить или ждать, и когда выходить. Ниже фон рынка, это не вторая команда.</div></div>
+        <div id="decisionCard" class="decision wait"><div class="now">Загрузка решения…</div></div>
         <div id="meta"></div>
         <div id="deskSide"></div>
         <div id="detail"></div>
@@ -1032,23 +1042,78 @@
         }));
       }
     }
-    function paintTradeStrip(yf) {
+    function paintTradeStrip() {
+      renderDecision();
+    }
+    function sizeWhy(plan) {
+      const id = plan?.regime?.id || "";
+      if (id === "press" || plan?.regime?.frac === 0.7) return "спокойный день, под обеспечение можно взять 70% депозита";
+      if (id === "defend") return "просадка от пика уже 3% или больше, размер уменьшается лесенкой";
+      if (id === "caution" || plan?.regime?.frac === 0.5) return "вечер или широкий ход цены, под обеспечение берём 50% депозита";
+      return plan?.regime?.why || "";
+    }
+    function comboDecision(status, plan) {
+      const open = status && status.open;
+      const p = plan || {};
+      const lots = open ? Number(open.lots || 0) : Number(p.planned_lots || 0);
+      const stopPts = Number(p.stop_pts || 400);
+      const exitRule = `Выход: стоп ${stopPts} пунктов, встречное открытие юриков, или через 8 часов.`;
+      const entryRule = "Вход: на часовом баре юрики открывают от 5 000 контрактов, свеча закрывается в ту же сторону, цена не ушла дальше 350 пунктов.";
+      if (open && open.side) {
+        const side = open.side === "short" ? "шорт" : "лонг";
+        const stop = open.stop != null ? fmtPx(open.stop) : "—";
+        return {
+          tone: open.side === "short" ? "short" : "long",
+          verdict: `В ПОЗИЦИИ · ${side.toUpperCase()}`,
+          now: `Сейчас держим ${side} ${lots || "—"} Si, вход ${fmtPx(open.entry)}.`,
+          entry: `Вход уже сделан по ${fmtPx(open.entry)}.`,
+          exit: `Выход: стоп ${stop}, встречное открытие юриков, или через 8 часов после входа.`,
+          size: lots ? `Размер: ${lots} Si.` : "",
+        };
+      }
+      if (p.action === "long" || p.action === "short") {
+        const side = p.action === "short" ? "шорт" : "лонг";
+        const stop = p.stop_price != null ? ` Стоп будет около ${fmtPx(p.stop_price)}.` : "";
+        const opt = p.option ? ` Плюс ${p.option.kind} ${fmtPx(p.option.strike)} ×${p.option.qty}.` : " Опционы сейчас не добавлять.";
+        return {
+          tone: p.action,
+          verdict: `ВХОД · ${side.toUpperCase()}`,
+          now: `Сейчас можно входить в ${side} ${lots || "—"} Si.`,
+          entry: entryRule + stop,
+          exit: exitRule,
+          size: `Размер: ${lots || "—"} Si, ГО ${fmtPx(p.go)} ₽.${opt}`,
+        };
+      }
+      const whyText = sizeWhy(p);
+      const why = whyText ? `На следующий вход: ${lots || "—"} Si, ${whyText}.` : "";
+      return {
+        tone: "wait",
+        verdict: "ЖДАТЬ",
+        now: "Сейчас в сделку не входим.",
+        entry: entryRule + " Такого сигнала сейчас нет.",
+        exit: exitRule + " Пока позиции нет, выходить не из чего.",
+        size: why || "Размер посчитается в момент входа.",
+      };
+    }
+    function renderDecision() {
+      const d = comboDecision(state.comboStatus, state.comboPlan);
+      const card = $("decisionCard");
+      if (card) {
+        card.className = "decision " + d.tone;
+        card.innerHTML = `<div class="now">${d.verdict}</div>
+          <div class="row">${d.now}</div>
+          <div class="row"><div class="lbl">Вход</div>${d.entry}</div>
+          <div class="row"><div class="lbl">Выход</div>${d.exit}</div>
+          ${d.size ? `<div class="row"><div class="lbl">Размер</div>${d.size}</div>` : ""}`;
+      }
       const el = $("tradeVerdict");
       const meta = $("tradeMeta");
-      if (!el) return;
-      const dir = yf?.direction || "wait";
-      const can = !!yf?.can_enter;
-      el.className = "verdict " + (dir === "short" || dir === "long" ? dir : "wait");
-      if (can && dir === "short") el.textContent = "ШОРТ · вход с юрлицами";
-      else if (can && dir === "long") el.textContent = "ЛОНГ · вход с юрлицами";
-      else if (dir === "short") el.textContent = "шорт · ждать подтверждения";
-      else if (dir === "long") el.textContent = "лонг · ждать подтверждения";
-      else el.textContent = yf?.title || "ждать";
-      if (meta) {
-        const snap = yf?.futures?.snapshot || {};
-        const asof = snap.time || yf?.asof_msk || "";
-        meta.textContent = `${yf?.reason || ""} · ЮР ${signed(snap.yur_net)} · порог ${state.volFilter || 0}к · ${asof}`.replace(/^ · /, "");
+      if (el) {
+        el.className = "verdict " + d.tone;
+        el.textContent = d.verdict;
       }
+      if (meta) meta.textContent = `${d.now} ${d.exit}`;
+      if ($("acctNote")) $("acctNote").textContent = `${d.verdict}. ${d.now} Заявка на биржу не уходит.`;
     }
     function renderDesk(d) {
       state.desk = d;
@@ -1102,7 +1167,8 @@
       const alerts = d.alerts || [];
       const marks = (yf.marks || []).slice(0, 6).map(m => `<div class="stat">${m}</div>`).join("");
       $("deskSide").innerHTML = `
-        <h3>С крупным игроком</h3>
+        <h3>Справка: крупный игрок</h3>
+        <div class="side-note">Это согласие фьючерса и опционов ЮР. Команда автомата — в решении сверху.</div>
         <div class="stat"><b>${yf.title || "—"}</b></div>
         <div class="stat">${yf.reason || ""}</div>
         <div class="stat">уверенность <b>${yf.confidence || "—"}</b> · вход ${can ? "да" : "нет"}</div>
@@ -1745,10 +1811,8 @@
           return `<tr><td class="l">${mskTime(f.ts)}</td><td class="l">${side} ${kind} ${f.secid || f.ticker || ""}</td><td>${f.qty}</td><td>${fmtPx(f.price)}</td><td class="${cls}">${realized ? ((realized>0?"+":"") + fmtPx(realized)) : "—"}</td></tr>`;
         }).join("")}</tbody></table>` : `<div class="empty">сделок пока нет</div>`;
       }
-      if ($("acctNote")) {
-        const action = tr.last_action ? ` · ${tr.last_action}` : "";
-        $("acctNote").textContent = `Виртуальный счёт. Заявка на биржу не уходит.${action}`;
-      }
+      state.comboStatus = tr;
+      renderDecision();
     }
     async function refreshPaper() {
       const [paperRes, comboRes] = await Promise.all([
@@ -1886,10 +1950,10 @@
       const wr = bt.winrate==null ? "" : `, прибыльных ${Math.round(bt.winrate*100)}%`;
       $("meta").innerHTML = `
         <div class="brief ${a.direction||"wait"}">
-          <b>${a.direction_label||"пока без идеи"}</b>
+          <b>Фон рынка: ${a.direction_label||"пока без идеи"}</b>
           <div>${a.setup||"ждём явный перекос Ф/Ю"} · конфликт ${a.score??"—"}</div>
-          <div class="side-note">Ф+ под свечой — толпа в лонг. Ф− над свечой — толпа в шорт. Ю — крупные счета. Это не приказ покупать.</div>
-          ${a.action ? `<div class="side-note">${a.action}</div>` : ""}
+          <div class="side-note">Это описание позиций Ф/Ю, не команда на вход. Вход и выход — в решении сверху.</div>
+          ${a.action ? `<div class="side-note">Справка: ${a.action}</div>` : ""}
         </div>
         <div class="stat">юрики net ${fmt(s.yur_net ?? y.net)}</div>
         <div class="stat">физики net ${fmt(s.fiz_net ?? f.net)}</div>
@@ -1904,6 +1968,7 @@
           if (!best || !best.trades) return "";
           const wrp = best.winrate == null ? "" : `${Math.round(best.winrate * 100)}%`;
           return `<div class="block"><h3>Playbook</h3>
+            <div class="side-note">Проверка истории, не текущий вход.</div>
             <div class="stat">${best.title || best.id}</div>
             <div class="stat">${best.trades} сд. · WR ${wrp} · net ${fmt(best.net)}</div>
             <div class="side-note">${best.thesis || ""}</div>
@@ -1911,18 +1976,9 @@
         })()}
         ${(() => {
           const c = (d.playbook || {}).combo;
-          if (!c) return "";
-          const opt = c.option;
-          const hit = c.hit || {};
-          const side = c.action === "long" ? "лонг" : c.action === "short" ? "шорт" : "ждать";
-          return `<div class="block"><h3>Комбо</h3>
-            <div class="stat">${c.title || "ждать"}</div>
-            <div class="stat">режим ${c.regime?.title || "—"} · лоты ${c.planned_lots ?? "—"} · ГО ${fmt(c.go)}</div>
-            <div class="stat">ATR ${c.atr ?? "—"} · депозит ${fmt(c.equity)} · стоп ${c.stop_pts} пт${c.stop_price ? " @ " + fmt(c.stop_price) : ""}</div>
-            ${hit.contracts ? `<div class="stat">сигнал ${side} · Ю ${fmt(hit.contracts)}</div>` : `<div class="side-note">нет свежего core-сигнала</div>`}
-            ${opt ? `<div class="stat">${opt.kind} ${fmt(opt.strike)} ×${opt.qty} · ${opt.tenor}</div>` : `<div class="side-note">опционы не добавлять</div>`}
-            <div class="side-note">${c.regime?.why || ""}</div>
-          </div>`;
+          state.comboPlan = c || null;
+          renderDecision();
+          return "";
         })()}`;
       const b=$("banner");
       if (d.banner){
