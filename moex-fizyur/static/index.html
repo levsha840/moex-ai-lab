@@ -56,7 +56,25 @@
     .journal h4 { margin:0 0 .25rem; font:700 11px system-ui; color:var(--muted); }
     .journal .row { padding:.12rem 0; border-bottom:1px solid var(--line); }
     .layout { flex:1; display:flex; min-height:0; padding:0; }
+    .chart-col { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
     .charts-stack { position:relative; flex:1; min-height:0; min-width:0; display:flex; isolation:isolate; }
+    .account-dock {
+      flex-shrink:0; border-top:1px solid var(--line); background:#0e161e;
+      max-height:min(240px, 32vh); overflow:auto; padding:.4rem .65rem .5rem;
+    }
+    .account-dock .acct-top { display:flex; flex-wrap:wrap; gap:.35rem .9rem; align-items:baseline; margin-bottom:.3rem; }
+    .account-dock h3 { margin:0; font-size:.72rem; letter-spacing:.05em; text-transform:uppercase; color:#c5d4e4; }
+    .account-dock .acct-eq { font:700 .95rem/1.2 ui-monospace,monospace; }
+    .account-dock .acct-meta { color:var(--muted); font-size:.72rem; font-family:ui-monospace,monospace; }
+    .account-dock .acct-grid { display:grid; grid-template-columns:minmax(220px,.9fr) minmax(0,1.3fr); gap:.55rem 1rem; }
+    .account-dock h4 { margin:0 0 .2rem; font:700 11px system-ui; color:var(--muted); }
+    .account-dock table { width:100%; border-collapse:collapse; font:12px/1.35 ui-monospace,monospace; }
+    .account-dock th, .account-dock td { padding:.16rem .28rem; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
+    .account-dock th { color:var(--muted); font-weight:600; }
+    .account-dock td.l, .account-dock th.l { text-align:left; }
+    .account-dock .up { color:var(--long); } .account-dock .dn { color:var(--short); }
+    .account-dock .empty { color:var(--muted); font-size:.74rem; padding:.15rem 0; }
+    .account-dock .acct-note { color:var(--muted); font-size:.7rem; margin-top:.25rem; }
     .charts { flex:1; display:grid; grid-template-rows:1fr; min-height:0; min-width:0; }
     #chartPrice { min-height:0; }
     .chart-wrap { position:relative; min-height:0; overflow:hidden; }
@@ -263,10 +281,13 @@
       .trade-strip .meta { flex:1 1 140px; font-size:.7rem; }
       .layout { flex-direction:column; }
       body.dock-on .side {
-        display:flex; width:100%; max-height:36vh; border-left:none;
+        display:flex; width:100%; max-height:28vh; border-left:none;
         border-top:1px solid var(--line); order:2;
       }
-      .charts-stack { order:1; min-height:0; flex:1 1 auto; }
+      .chart-col { order:1; min-height:0; flex:1 1 auto; }
+      .charts-stack { min-height:0; flex:1 1 auto; }
+      .account-dock { max-height:34vh; }
+      .account-dock .acct-grid { grid-template-columns:1fr; }
       #barTip {
         min-width:0; width:min(96vw,420px); max-width:96vw;
         left:2vw !important; font-size:10px;
@@ -286,7 +307,8 @@
     @media (max-width: 480px) {
       .mode .tab { padding:.38rem .22rem; font-size:.72rem; }
       .chk { font-size:.74rem; }
-      body.dock-on .side { max-height:32vh; }
+      body.dock-on .side { max-height:26vh; }
+      .account-dock { max-height:36vh; }
     }
   </style>
 </head>
@@ -378,12 +400,32 @@
 
   <div class="view" id="view-chart">
     <div class="layout">
-      <div class="charts-stack" id="chartsStack">
-        <div class="charts">
-          <div class="chart-wrap"><div id="chartPrice" style="height:100%"></div><div class="pane-xhair"></div><div id="barTip"></div></div>
-          <div class="chart-wrap aux"><div class="pane-label" id="netPaneLabel">нетто</div><div id="chartNet" style="height:100%"></div></div>
-          <div class="chart-wrap aux"><div class="pane-label">delta</div><div id="chartFlow" style="height:100%"></div></div>
+      <div class="chart-col">
+        <div class="charts-stack" id="chartsStack">
+          <div class="charts">
+            <div class="chart-wrap"><div id="chartPrice" style="height:100%"></div><div class="pane-xhair"></div><div id="barTip"></div></div>
+            <div class="chart-wrap aux"><div class="pane-label" id="netPaneLabel">нетто</div><div id="chartNet" style="height:100%"></div></div>
+            <div class="chart-wrap aux"><div class="pane-label">delta</div><div id="chartFlow" style="height:100%"></div></div>
+          </div>
         </div>
+        <section class="account-dock" id="accountDock">
+          <div class="acct-top">
+            <h3>Счёт</h3>
+            <span class="acct-eq" id="acctEquity">100 000 ₽</span>
+            <span class="acct-meta" id="acctMeta">загрузка…</span>
+          </div>
+          <div class="acct-grid">
+            <div>
+              <h4>Позиции</h4>
+              <div id="acctPositions"><div class="empty">нет открытых позиций</div></div>
+            </div>
+            <div>
+              <h4>Сделки</h4>
+              <div id="acctTrades"><div class="empty">сделок пока нет</div></div>
+            </div>
+          </div>
+          <div class="acct-note" id="acctNote">Виртуальный счёт. Заявка на биржу не уходит.</div>
+        </section>
       </div>
       <aside class="side" id="analysisDock">
         <div class="dock-head">Выводы<div class="side-note">Вход вместе с юрлицами: живой FUTOI + опционная книга ФИЗ/ЮР. Пороги кризиса 28/32% — «Кризис» в «Ещё».</div></div>
@@ -1662,14 +1704,66 @@
       refreshPaper().catch(() => {});
       if ($("journal")?.classList.contains("open")) renderJournal().catch(() => {});
     }
+    function mskTime(ts) {
+      if (!ts) return "—";
+      const d = new Date(ts);
+      if (Number.isNaN(d.getTime())) return String(ts).replace("T", " ").slice(0, 16);
+      return d.toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    }
+    function renderAccountDock(paper, combo) {
+      const acc = paper || {};
+      const tr = combo || {};
+      if ($("acctEquity")) $("acctEquity").textContent = `${fmtPx(acc.equity)} ₽`;
+      if ($("acctMeta")) {
+        const dd = Math.round((acc.drawdown || 0) * 1000) / 10;
+        const auto = tr.enabled ? "авто paper" : "авто на паузе";
+        $("acctMeta").textContent = `старт ${fmtPx(acc.capital)} · free ${fmtPx(acc.free)} · realized ${fmtPx(acc.realized)} · DD ${dd}% · ${auto}`;
+      }
+      const posEl = $("acctPositions");
+      const tradeEl = $("acctTrades");
+      const positions = acc.positions || [];
+      if (posEl) {
+        posEl.innerHTML = positions.length ? `<table><thead><tr>
+          <th class="l">инструмент</th><th>сторона</th><th>кол-во</th><th>вход</th><th>сейчас</th><th>P&L</th>
+        </tr></thead><tbody>${positions.map(p => {
+          const side = p.qty > 0 ? "лонг" : "шорт";
+          const pnl = Number(p.upnl || 0);
+          const cls = pnl >= 0 ? "up" : "dn";
+          const kind = p.kind === "option" ? "опц" : "fut";
+          return `<tr><td class="l">${kind} ${p.secid || p.ticker || ""}</td><td>${side}</td><td>${Math.abs(p.qty)}</td><td>${fmtPx(p.avg)}</td><td>${fmtPx(p.last)}</td><td class="${cls}">${pnl>=0?"+":""}${fmtPx(pnl)}</td></tr>`;
+        }).join("")}</tbody></table>` : `<div class="empty">нет открытых позиций</div>`;
+      }
+      if (tradeEl) {
+        const fills = (acc.fills || []).slice().reverse();
+        tradeEl.innerHTML = fills.length ? `<table><thead><tr>
+          <th class="l">время МСК</th><th class="l">сделка</th><th>кол-во</th><th>цена</th><th>результат</th>
+        </tr></thead><tbody>${fills.slice(0, 24).map(f => {
+          const side = f.side === "buy" ? "покупка" : "продажа";
+          const realized = Number(f.realized || 0);
+          const cls = realized > 0 ? "up" : realized < 0 ? "dn" : "";
+          const kind = f.kind === "option" ? "опц" : "fut";
+          return `<tr><td class="l">${mskTime(f.ts)}</td><td class="l">${side} ${kind} ${f.secid || f.ticker || ""}</td><td>${f.qty}</td><td>${fmtPx(f.price)}</td><td class="${cls}">${realized ? ((realized>0?"+":"") + fmtPx(realized)) : "—"}</td></tr>`;
+        }).join("")}</tbody></table>` : `<div class="empty">сделок пока нет</div>`;
+      }
+      if ($("acctNote")) {
+        const action = tr.last_action ? ` · ${tr.last_action}` : "";
+        $("acctNote").textContent = `Виртуальный счёт. Заявка на биржу не уходит.${action}`;
+      }
+    }
     async function refreshPaper() {
-      const res = await fetch("/api/paper");
-      const data = await res.json();
-      if (!res.ok) return;
+      const [paperRes, comboRes] = await Promise.all([
+        fetch("/api/paper"),
+        fetch("/api/combo/status").catch(() => null),
+      ]);
+      const data = await paperRes.json();
+      if (!paperRes.ok) return;
       state.paper = data;
+      let combo = null;
+      if (comboRes && comboRes.ok) combo = await comboRes.json().catch(() => null);
+      renderAccountDock(data, combo);
       const pos = (data.positions || []).find(p => p.ticker === state.ticker || p.secid === state.data?.secid);
       if (!pos) {
-        $("posLine").textContent = `нет позиции · Σ ${fmtPx(data.equity)} ₽`;
+        $("posLine").textContent = `вирт. счёт ${fmtPx(data.equity)} ₽ · нет позиции`;
         return;
       }
       const side = pos.qty > 0 ? "лонг" : "шорт";
@@ -1813,6 +1907,21 @@
             <div class="stat">${best.title || best.id}</div>
             <div class="stat">${best.trades} сд. · WR ${wrp} · net ${fmt(best.net)}</div>
             <div class="side-note">${best.thesis || ""}</div>
+          </div>`;
+        })()}
+        ${(() => {
+          const c = (d.playbook || {}).combo;
+          if (!c) return "";
+          const opt = c.option;
+          const hit = c.hit || {};
+          const side = c.action === "long" ? "лонг" : c.action === "short" ? "шорт" : "ждать";
+          return `<div class="block"><h3>Комбо</h3>
+            <div class="stat">${c.title || "ждать"}</div>
+            <div class="stat">режим ${c.regime?.title || "—"} · лоты ${c.planned_lots ?? "—"} · ГО ${fmt(c.go)}</div>
+            <div class="stat">ATR ${c.atr ?? "—"} · депозит ${fmt(c.equity)} · стоп ${c.stop_pts} пт${c.stop_price ? " @ " + fmt(c.stop_price) : ""}</div>
+            ${hit.contracts ? `<div class="stat">сигнал ${side} · Ю ${fmt(hit.contracts)}</div>` : `<div class="side-note">нет свежего core-сигнала</div>`}
+            ${opt ? `<div class="stat">${opt.kind} ${fmt(opt.strike)} ×${opt.qty} · ${opt.tenor}</div>` : `<div class="side-note">опционы не добавлять</div>`}
+            <div class="side-note">${c.regime?.why || ""}</div>
           </div>`;
         })()}`;
       const b=$("banner");
@@ -2199,6 +2308,8 @@
     $("btnBuy").onclick = () => paperOrder("buy").catch(showErr);
     $("btnSell").onclick = () => paperOrder("sell").catch(showErr);
     $("btnFlat").onclick = () => paperClose().catch(showErr);
+    refreshPaper().catch(() => {});
+    setInterval(() => { refreshPaper().catch(() => {}); }, 15000);
     $("takeSignal").onclick = () => takeSignal().catch(showErr);
     $("togJournal").onclick = () => {
       $("journal").classList.toggle("open");

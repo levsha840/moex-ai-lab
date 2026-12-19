@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from pathlib import Path
 from threading import Lock
 from typing import Any
 
 from app.indicator import _conflict_fields, _delta_snaps, _f, _i, _tf_scale
+from app.paths import data_file
 from app.timeutil import msk_now, wall_ts
 
-STORE = Path(__file__).resolve().parent.parent / "data" / "signals.json"
+STORE = data_file("signals.json")
 _LOCK = Lock()
 
 SESSION = (10, 18)

@@ -2,19 +2,35 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from pathlib import Path
 from threading import Lock
 from typing import Any
 
-STORE = Path(__file__).resolve().parent.parent / "data" / "paper.json"
+from app.paths import data_file
+
+STORE = data_file("paper.json")
 _LOCK = Lock()
 
 
-DEFAULT_CAPITAL = 1_000_000.0
+DEFAULT_CAPITAL = 100_000.0
 
 
 def _empty() -> dict[str, Any]:
-    return {"capital": DEFAULT_CAPITAL, "realized": 0.0, "fees": 0.0, "positions": {}, "fills": []}
+    return {
+        "capital": DEFAULT_CAPITAL,
+        "realized": 0.0,
+        "fees": 0.0,
+        "positions": {},
+        "fills": [],
+        "peak_equity": DEFAULT_CAPITAL,
+    }
+
+
+def reset_account(capital: float = DEFAULT_CAPITAL) -> dict[str, Any]:
+    acc = _empty()
+    acc["capital"] = float(capital)
+    acc["peak_equity"] = float(capital)
+    save_account(acc)
+    return acc
 
 
 def load_account() -> dict[str, Any]:
@@ -30,6 +46,7 @@ def load_account() -> dict[str, Any]:
         data.setdefault("fees", 0.0)
         data.setdefault("positions", {})
         data.setdefault("fills", [])
+        data.setdefault("peak_equity", float(data.get("capital") or DEFAULT_CAPITAL))
         return data
 
 
@@ -60,6 +77,7 @@ def apply_fill(
     stepprice: float = 1.0,
     fee: float = 0.0,
     initial_margin: float = 0.0,
+    kind: str = "future",
 ) -> dict[str, Any]:
     qty = abs(int(qty))
     if qty <= 0 or price <= 0:
@@ -75,6 +93,7 @@ def apply_fill(
         "avg": 0.0,
         "stepprice": stepprice,
         "initial_margin": initial_margin,
+        "kind": kind or "future",
     }
     old = int(pos.get("qty") or 0)
     avg = float(pos.get("avg") or 0)
@@ -98,6 +117,7 @@ def apply_fill(
     pos["secid"] = secid
     pos["ticker"] = ticker
     pos["stepprice"] = step
+    pos["kind"] = kind or pos.get("kind") or "future"
     if initial_margin:
         pos["initial_margin"] = initial_margin
     positions = dict(acc.get("positions") or {})
@@ -116,6 +136,7 @@ def apply_fill(
             "price": price,
             "realized": round(realized, 2),
             "fee": round(fee, 2),
+            "kind": kind or "future",
         }
     )
     return {
@@ -151,15 +172,19 @@ def mark_account(acc: dict[str, Any], marks: dict[str, dict[str, Any]]) -> dict[
         )
     capital = float(acc.get("capital") or DEFAULT_CAPITAL)
     go = go_used(acc, marks)
+    equity = round(capital + float(acc.get("realized") or 0) + unrealized - float(acc.get("fees") or 0), 2)
+    peak = max(float(acc.get("peak_equity") or capital), equity)
     return {
         "capital": capital,
         "realized": acc.get("realized") or 0,
         "fees": acc.get("fees") or 0,
         "unrealized": round(unrealized, 2),
-        "equity": round(capital + float(acc.get("realized") or 0) + unrealized - float(acc.get("fees") or 0), 2),
+        "equity": equity,
+        "peak_equity": round(peak, 2),
+        "drawdown": round(max(0.0, (peak - equity) / peak) if peak else 0.0, 4),
         "go": round(go, 2),
-        "free": round(max(capital - go, 0.0), 2),
+        "free": round(max(equity - go, 0.0), 2),
         "positions": positions,
-        "fills": list(acc.get("fills") or [])[-20:],
-        "note": "Бумажная сделка по ISS bid/ask. Это журнал сигнала, заявка на биржу не уходит.",
+        "fills": list(acc.get("fills") or [])[-40:],
+        "note": "Виртуальный счёт. Сделки по реальным ISS bid/ask, заявка на биржу не уходит.",
     }

@@ -1,0 +1,27 @@
+# Always-on Si terminal. The app lives in moex-fizyur/.
+# Deploy this branch until the combo PRs are merged into main.
+services:
+  - type: web
+    name: moex-si-terminal
+    runtime: docker
+    rootDir: moex-fizyur
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: starter
+    branch: cursor/combo-atm4-f589
+    healthCheckPath: /api/health
+    disk:
+      name: terminal-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: MOEX_HOSTED
+        value: "1"
+      - key: DATA_DIR
+        value: /data
+      - key: MOEX_ENABLE_LIVE_TRADING
+        value: "false"
+      - key: T_INVEST_EXECUTE
+        value: "false"
+      - key: MOEX_ALGOPACK_TOKEN
+        sync: false
