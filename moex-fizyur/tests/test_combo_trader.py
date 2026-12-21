@@ -1,4 +1,4 @@
-from app.combo_trader import _fill_price, _opposite_yur
+from app.combo_trader import _fill_price, _snapshot_fresh
 from app.paper import apply_fill, mark_account, reset_account
 
 
@@ -7,13 +7,9 @@ def test_fill_price_uses_offer_for_buy_and_bid_for_sell():
     assert _fill_price("sell", 10, 12, 11) == 10
 
 
-def test_opposite_yur_open_detects_exit():
-    clusters = [
-        {"time": 100, "who": "yur", "action": "open", "side": "long", "contracts": 8000},
-        {"time": 200, "who": "yur", "action": "open", "side": "short", "contracts": 9000},
-    ]
-    assert _opposite_yur(clusters, "long", 100) is True
-    assert _opposite_yur(clusters, "short", 100) is False
+def test_snapshot_fresh_rejects_bad_stamp():
+    assert _snapshot_fresh("") is False
+    assert _snapshot_fresh("not-a-time") is False
 
 
 def test_option_fill_marks_without_futures_go(tmp_path, monkeypatch):

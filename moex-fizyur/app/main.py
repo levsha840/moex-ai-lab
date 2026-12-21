@@ -41,7 +41,8 @@ from app.options import (
 from app.signal import live_signal, load_ideas, save_idea
 from app.timeutil import msk_now, msk_wall_now, wall_ts
 from app import crisis as crisis_audit
-from app.combo import EQUITY_DEFAULT, build_combo_plan
+from app.combo import EQUITY_DEFAULT
+from app.fiz_fade import build_plan, live_payload
 from app import combo_trader
 from app.patterns import backtest_playbook, live_pattern_hits
 from app.yur_follow import follow_large_player
@@ -470,24 +471,15 @@ def futoi_live(ticker: str = "Si", tf: str = Query(default="5")) -> dict:
     timeframe = tf if tf in TIMEFRAMES else "5"
     minutes = int(TIMEFRAMES[timeframe]["minutes"])
     try:
-        rows = _futoi_today(client, ticker)
+        sig = combo_trader.live_signal(client, ticker)
     except Exception as exc:  # noqa: BLE001
         # Return JSON 200 so Cloudflare does not replace 502 with an HTML error page.
-        sig = live_signal([])
-        sig["ticker"] = ticker
-        sig["timeframe"] = timeframe
+        sig = live_payload(build_plan([]))
+        sig["ok"] = False
         sig["reason"] = str(exc)
-        return sig
-    snaps = pivot_futoi_snapshots(rows)
-    last_px = None
-    try:
-        secid = _cached(f"front:{ticker}", 60.0, lambda: client.front_contract(ticker))
-        last_px = client.futures_last(secid)
-    except Exception:  # noqa: BLE001
-        last_px = None
-    sig = live_signal(snaps, last_price=last_px, tf_minutes=minutes)
     sig["ticker"] = ticker
     sig["timeframe"] = timeframe
+    sig["tf_minutes"] = minutes
     return sig
 
 
@@ -533,11 +525,7 @@ def signals_list() -> dict:
 @app.post("/api/signals")
 def signals_add(body: SignalTakeIn) -> dict:
     client = get_client()
-    try:
-        rows = _futoi_today(client, body.ticker)
-    except Exception:  # noqa: BLE001
-        rows = []
-    sig = live_signal(pivot_futoi_snapshots(rows))
+    sig = combo_trader.live_signal(client, body.ticker)
     if not sig.get("can_take"):
         raise HTTPException(409, sig.get("reason") or "сигнал нельзя взять")
     idea = save_idea(
@@ -718,7 +706,16 @@ def paper_reset(capital: float = Query(default=paper_book.DEFAULT_CAPITAL, ge=10
 
 @app.get("/api/combo/status")
 def combo_status() -> dict:
+    """Fast path: return saved plan. Background trader refreshes it."""
     return combo_trader.status_payload(get_client())
+
+
+@app.post("/api/combo/take")
+def combo_take() -> dict:
+    try:
+        return combo_trader.take_signal(get_client())
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.post("/api/combo/enable")
@@ -1037,17 +1034,13 @@ def terminal(
         try:
             paper_marked = paper_book.mark_account(paper_book.load_account(), {})
             equity = float(paper_marked.get("equity") or EQUITY_DEFAULT)
-            drawdown = float(paper_marked.get("drawdown") or 0)
         except Exception:  # noqa: BLE001
-            equity, drawdown = EQUITY_DEFAULT, 0.0
-        playbook["combo"] = build_combo_plan(
-            chart_candles,
-            playbook["live_hits"],
-            equity=equity,
-            go=go,
-            drawdown=drawdown,
-        )
-        playbook["combo_trader"] = combo_trader.status_payload()
+            equity = EQUITY_DEFAULT
+        fade_plan = (combo_trader.load_state().get("plan") or None)
+        if not fade_plan:
+            fade_plan = build_plan([], equity=equity, go=float(go or 0))
+        playbook["combo"] = fade_plan
+        playbook["combo_trader"] = combo_trader.status_payload(plan=fade_plan)
     except Exception as exc:  # noqa: BLE001
         playbook = {"patterns": [], "working": [], "best": None, "error": str(exc)}
 

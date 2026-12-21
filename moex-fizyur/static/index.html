@@ -379,7 +379,7 @@
     <a class="link" href="/setup">настройки</a>
   </div>
   <div class="actionbar" id="actionbar">
-    <span class="sig wait" id="sigBadge">конфликт …</span>
+    <span class="sig wait" id="sigBadge">фейд …</span>
     <button class="primary" id="takeSignal" disabled>взять сигнал</button>
     <span class="note" id="sigWhy"></span>
     <span class="spacer"></span>
@@ -437,7 +437,7 @@
         </section>
       </div>
       <aside class="side" id="analysisDock">
-        <div class="dock-head">Выводы<div class="side-note">Сверху одно решение автомата: входить или ждать, и когда выходить. Ниже фон рынка, это не вторая команда.</div></div>
+        <div class="dock-head">Выводы<div class="side-note">Сверху решение по фейду закрытия физиков: входить или ждать, и когда выходить. Ниже фон рынка, это не вторая команда.</div></div>
         <div id="decisionCard" class="decision wait"><div class="now">Загрузка решения…</div></div>
         <div id="meta"></div>
         <div id="deskSide"></div>
@@ -1045,58 +1045,53 @@
     function paintTradeStrip() {
       renderDecision();
     }
-    function sizeWhy(plan) {
-      const id = plan?.regime?.id || "";
-      if (id === "press" || plan?.regime?.frac === 0.7) return "спокойный день, под обеспечение можно взять 70% депозита";
-      if (id === "defend") return "просадка от пика уже 3% или больше, размер уменьшается лесенкой";
-      if (id === "caution" || plan?.regime?.frac === 0.5) return "вечер или широкий ход цены, под обеспечение берём 50% депозита";
-      return plan?.regime?.why || "";
-    }
     function comboDecision(status, plan) {
       const open = status && status.open;
       const p = plan || {};
       const lots = open ? Number(open.lots || 0) : Number(p.planned_lots || 0);
-      const stopPts = Number(p.stop_pts || 400);
-      const exitRule = `Выход: стоп ${stopPts} пунктов, встречное открытие юриков, или через 8 часов.`;
-      const entryRule = "Вход: на часовом баре юрики открывают от 5 000 контрактов, свеча закрывается в ту же сторону, цена не ушла дальше 350 пунктов.";
+      const entryRule = p.entry_rule || "Вход: физики за 60 минут закрыли от 8 000. Закрыли лонг — шорт. Закрыли шорт — лонг.";
+      const exitRule = p.exit_rule || "Выход: юрики закрыли от 8 000 той стороны, которую закрыли физики. Иначе выход на смене контракта.";
+      const flow = (p.fiz_long_close != null)
+        ? ` Сейчас закрытие физиков за 60 минут: лонг ${fmt(p.fiz_long_close)}, шорт ${fmt(p.fiz_short_close)}.`
+        : "";
+      const days = p.days_left != null ? ` До последнего дня контракта ${p.days_left} торг. дн.` : "";
       if (open && open.side) {
         const side = open.side === "short" ? "шорт" : "лонг";
-        const stop = open.stop != null ? fmtPx(open.stop) : "—";
+        const exiting = p.action === "exit";
         return {
-          tone: open.side === "short" ? "short" : "long",
-          verdict: `В ПОЗИЦИИ · ${side.toUpperCase()}`,
-          now: `Сейчас держим ${side} ${lots || "—"} Si, вход ${fmtPx(open.entry)}.`,
+          tone: exiting ? "wait" : (open.side === "short" ? "short" : "long"),
+          verdict: exiting ? "ВЫХОД" : `В ПОЗИЦИИ · ${side.toUpperCase()}`,
+          now: exiting
+            ? (p.reason || "Пора закрывать позицию.")
+            : `Сейчас держим ${side} ${lots || "—"} Si, вход ${fmtPx(open.entry)}.`,
           entry: `Вход уже сделан по ${fmtPx(open.entry)}.`,
-          exit: `Выход: стоп ${stop}, встречное открытие юриков, или через 8 часов после входа.`,
+          exit: exitRule + (exiting ? ` ${p.reason || ""}` : " Сигнала выхода сейчас нет."),
           size: lots ? `Размер: ${lots} Si.` : "",
         };
       }
       if (p.action === "long" || p.action === "short") {
         const side = p.action === "short" ? "шорт" : "лонг";
-        const stop = p.stop_price != null ? ` Стоп будет около ${fmtPx(p.stop_price)}.` : "";
-        const opt = p.option ? ` Плюс ${p.option.kind} ${fmtPx(p.option.strike)} ×${p.option.qty}.` : " Опционы сейчас не добавлять.";
         return {
           tone: p.action,
           verdict: `ВХОД · ${side.toUpperCase()}`,
-          now: `Сейчас можно входить в ${side} ${lots || "—"} Si.`,
-          entry: entryRule + stop,
+          now: `Сейчас можно входить в ${side} ${lots || "—"} Si. ${p.reason || ""}`,
+          entry: entryRule + flow,
           exit: exitRule,
-          size: `Размер: ${lots || "—"} Si, ГО ${fmtPx(p.go)} ₽.${opt}`,
+          size: `Размер: ${lots || "—"} Si, 50% депозита, ГО ${fmtPx(p.go)} ₽. Paper по bid/ask.`,
         };
       }
-      const whyText = sizeWhy(p);
-      const why = whyText ? `На следующий вход: ${lots || "—"} Si, ${whyText}.` : "";
       return {
         tone: "wait",
         verdict: "ЖДАТЬ",
-        now: "Сейчас в сделку не входим.",
-        entry: entryRule + " Такого сигнала сейчас нет.",
+        now: p.reason || "Сейчас в сделку не входим.",
+        entry: entryRule + flow + days,
         exit: exitRule + " Пока позиции нет, выходить не из чего.",
-        size: why || "Размер посчитается в момент входа.",
+        size: lots ? `На следующий вход: ${lots} Si, 50% депозита.` : "Размер посчитается в момент входа.",
       };
     }
     function renderDecision() {
-      const d = comboDecision(state.comboStatus, state.comboPlan);
+      const plan = (state.comboStatus && state.comboStatus.plan) || state.comboPlan;
+      const d = comboDecision(state.comboStatus, plan);
       const card = $("decisionCard");
       if (card) {
         card.className = "decision " + d.tone;
@@ -1606,7 +1601,7 @@
       const el = $("histBit");
       if (!el) return;
       el.textContent = `история ${n} сд. WR ${wr} net ${net>0?"+":""}${fmt(net)}`;
-      el.title = "Наивный бэктест стреддла конфликта Ф/Ю, не live-сигнал. «Взять» смотрит только текущий конфликт.";
+      el.title = "Наивный бэктест стреддла конфликта Ф/Ю, не live-сигнал. «Взять» смотрит фейд закрытия физиков.";
     }
 
     function lastCandleHud(c, a) {
@@ -1744,18 +1739,19 @@
       const take = $("takeSignal");
       const why = $("sigWhy");
       if (!el) return;
-      let cls = "wait", text = "конфликт …";
+      let cls = "wait", text = "фейд …";
       if (!sig || !sig.ok) { cls = "wait"; text = "нет ФУТОИ"; }
-      else if (!sig.in_session) { cls = "wait"; text = "вне сессии"; }
+      else if (sig.action === "exit") { cls = "weak"; text = "выход"; }
+      else if (sig.action === "hold") { cls = sig.direction === "short" ? "short" : "long"; text = "в позиции"; }
       else if (sig.can_take && sig.direction === "short") { cls = "short"; text = "шорт · взять"; }
       else if (sig.can_take && sig.direction === "long") { cls = "long"; text = "лонг · взять"; }
-      else if (sig.conflict) { cls = "weak"; text = "слабый конфликт"; }
-      else { cls = "wait"; text = sig.title || "нет конфликта"; }
-      if (sig && sig.score != null) text += " " + Math.round(Number(sig.score));
+      else { cls = "wait"; text = "ждать"; }
       el.className = "sig " + cls;
       el.textContent = text;
       if (why) why.textContent = sig?.reason || "";
       if (take) take.disabled = !sig?.can_take;
+      if (sig?.planned_lots && $("lotQty") && !sig.can_take) $("lotQty").value = String(sig.planned_lots);
+      if (sig?.can_take && sig.planned_lots && $("lotQty")) $("lotQty").value = String(sig.planned_lots);
     }
     async function pollSignal() {
       try {
@@ -1907,42 +1903,14 @@
     }
     async function takeSignal() {
       const sig = state.signal;
-      if (!sig?.can_take) throw new Error(sig?.reason || "сигнал нельзя взять — нет сильного конфликта в сессии");
-      if (!opt.board) await loadOptions();
-      const rows = opt.board?.rows || [];
-      const atm = rows.find(r => r.atm) || rows[Math.floor(rows.length/2)];
-      if (!atm?.put?.secid) throw new Error("нет ATM пута — открой калькулятор");
-      const iv = atmPutIv(atm.put);
-      opt.legs = [
-        { kind: "put", secid: atm.put.secid, strike: atm.strike, qty: 2, iv: iv || undefined },
-        { kind: "futures", secid: opt.board.futures_code, qty: 1, entry: state.live?.last || opt.board.underlying },
-      ];
-      persistOpt();
-      openOptWin();
-      await recalcConstruction();
-      const debit = opt.last?.at_spot?.premium;
-      const res = await fetch("/api/signals", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ticker: state.ticker,
-          score: sig.score,
-          structure: sig.structure,
-          title: sig.title,
-          last: state.live?.last,
-          iv,
-          debit,
-          reason: sig.reason,
-          legs: opt.legs,
-          underlying: opt.board?.underlying,
-          expiration: opt.board?.expiration,
-        }),
-      });
+      if (!sig?.can_take) throw new Error(sig?.reason || "сигнал нельзя взять — нет закрытия физиков от 8 000 за 60 минут");
+      const res = await fetch("/api/combo/take", { method: "POST" });
       const data = await res.json();
       if (!res.ok) throw new Error(apiErr(data, res.statusText));
-      $("journal").classList.add("open");
-      $("togJournal").classList.add("on");
-      await renderJournal();
+      state.comboStatus = data;
+      $("status").textContent = data.last_action || "paper вход";
+      await refreshPaper();
+      renderDecision();
     }
 
     function renderMeta(d) {
