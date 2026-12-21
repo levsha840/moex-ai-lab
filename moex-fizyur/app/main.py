@@ -724,6 +724,22 @@ def combo_enable(enabled: bool = Query(default=True)) -> dict:
     return combo_trader.status_payload(get_client())
 
 
+@app.post("/api/combo/reset_forward")
+def combo_reset_forward(
+    capital: float = Query(default=paper_book.DEFAULT_CAPITAL, ge=10_000, le=10_000_000),
+) -> dict:
+    """Reset paper account and trader state for a clean FIZ-fade forward window."""
+    combo_trader.reset_forward(capital)
+    client = get_client()
+    try:
+        plan, _mkt, marked = combo_trader.plan_now(client, force=True)
+        return combo_trader.status_payload(client, plan=plan, marked=marked)
+    except Exception as exc:  # noqa: BLE001
+        payload = combo_trader.status_payload(client)
+        payload["last_error"] = str(exc)
+        return payload
+
+
 @app.get("/api/instruments")
 def instruments() -> dict:
     client = get_client()

@@ -443,3 +443,20 @@ def set_enabled(enabled: bool) -> dict[str, Any]:
     if enabled:
         start_background()
     return state
+
+
+def reset_forward(capital: float | None = None) -> dict[str, Any]:
+    """Flat paper book + clear trader state for a clean forward window."""
+    global _MARKET
+    start = float(capital if capital is not None else paper_book.DEFAULT_CAPITAL)
+    paper_book.reset_account(start)
+    state = _empty_state()
+    state["enabled"] = True
+    state["last_action"] = "forward: сброс paper, правило fiz_fade_60m"
+    state["updated"] = msk_now().strftime("%Y-%m-%d %H:%M:%S")
+    state["log"] = [{"ts": state["updated"], "msg": state["last_action"]}]
+    state["plan"] = None
+    save_state(state)
+    _MARKET = {"at": 0.0, "data": None}
+    start_background()
+    return state
