@@ -42,7 +42,7 @@ from app.signal import live_signal, load_ideas, save_idea
 from app.timeutil import msk_now, msk_wall_now, wall_ts
 from app import crisis as crisis_audit
 from app.combo import EQUITY_DEFAULT
-from app.fiz_fade import build_plan, live_payload
+from app.fiz_fade import build_plan, live_payload, signal_marks
 from app import combo_trader
 from app.patterns import backtest_playbook, live_pattern_hits
 from app.yur_follow import follow_large_player
@@ -1105,6 +1105,11 @@ def terminal(
         ],
         "daily": daily,
         "futoi_snapshot": futoi_snapshot,
+        "signal_marks": [
+            {**row, "time": _to_ts(str(row.get("time") or ""))}
+            for row in signal_marks(snaps)
+            if _to_ts(str(row.get("time") or ""))
+        ],
         "stats": {
             "bars": len(chart_candles),
             "futoi_points": len(snaps),

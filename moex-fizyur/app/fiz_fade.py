@@ -168,7 +168,46 @@ def build_plan(
         "snapshot_time": (last or {}).get("time"),
         "systime": (last or {}).get("systime"),
         "yur_close": yur_close_side(last),
+        "d_yur_long": _i((last or {}).get("d_yur_long")),
+        "d_yur_short": _i((last or {}).get("d_yur_short")),
     }
+
+
+def signal_marks(snaps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Entry edges of the 60m FIZ fade, plus YUR close snapshots used for exit."""
+    deltas = with_deltas(snaps)
+    marks: list[dict[str, Any]] = []
+    prev_side = None
+    for i, row in enumerate(deltas):
+        side = entry_side(deltas[: i + 1]) if i + 1 >= WINDOW else None
+        if side and side != prev_side:
+            closed = fiz_close_window(deltas[: i + 1])
+            marks.append(
+                {
+                    "time": row.get("time"),
+                    "systime": row.get("systime"),
+                    "kind": "entry",
+                    "side": side,
+                    "fiz_long_close": closed["long_close"],
+                    "fiz_short_close": closed["short_close"],
+                    "label": "шорт" if side == "short" else "лонг",
+                }
+            )
+        prev_side = side
+        closed_yur = yur_close_side(row)
+        if closed_yur:
+            marks.append(
+                {
+                    "time": row.get("time"),
+                    "systime": row.get("systime"),
+                    "kind": "exit",
+                    "side": closed_yur,
+                    "d_yur_long": _i(row.get("d_yur_long")),
+                    "d_yur_short": _i(row.get("d_yur_short")),
+                    "label": "Ю×лонг" if closed_yur == "long" else "Ю×шорт",
+                }
+            )
+    return marks
 
 
 def live_payload(plan: dict[str, Any]) -> dict[str, Any]:

@@ -6,6 +6,7 @@ from app.fiz_fade import (
     exit_reason,
     live_payload,
     lots_for_deposit,
+    signal_marks,
     trading_days_left,
     with_deltas,
 )
@@ -89,3 +90,17 @@ def test_live_payload_marks_entry():
     assert sig["can_take"] is True
     assert sig["direction"] == "short"
     assert sig["planned_lots"] == 3
+
+
+def test_signal_marks_only_fade_entry_edge_and_yur_exit():
+    fiz_long = [100000] + [100000 - 700 * i for i in range(1, 14)]
+    fiz_short = [20000] * 14
+    yur_long = [50000] * 13 + [50000 - 8500]
+    yur_short = [20000] * 14
+    marks = signal_marks(_snaps(fiz_long, fiz_short, yur_long, yur_short))
+    entries = [m for m in marks if m["kind"] == "entry"]
+    exits = [m for m in marks if m["kind"] == "exit"]
+    assert len(entries) == 1
+    assert entries[0]["side"] == "short"
+    assert len(exits) == 1
+    assert exits[0]["side"] == "long"

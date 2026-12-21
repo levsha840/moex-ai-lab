@@ -325,24 +325,12 @@
   <!-- Как на видео Трубина: символ · режимы · Юр/Физ · 5/10/20 · ТФ · цена · Опцион. Остальное в «Ещё». -->
   <div class="toolbar">
     <button class="sym-btn" id="openPicker" title="Инструмент"><span id="symLabel">Si</span><small id="symName">USD/RUB</small></button>
-    <div class="mode" id="chartModes">
-      <button class="tab active" data-chart="cluster" title="Кластеры ФУТОИ физ/юр (не footprint)">Cluster</button>
-      <button class="tab" data-chart="volume">Volume</button>
-      <button class="tab" data-chart="delta">Delta</button>
-      <button class="tab" data-chart="bidask" title="Лучшие Bid/Ask ISS, не стакан L2">Bid/Ask</button>
-    </div>
-    <label class="chk"><input type="checkbox" id="whoYur" checked> Юрики</label>
-    <label class="chk"><input type="checkbox" id="whoFiz" checked> Физики</label>
-    <label class="chk" title="Показывать закрытия позиций (квадраты)"><input type="checkbox" id="whoClose" checked> Закр.</label>
-    <div class="volf" id="volFilters" title="Мин. размер кластера, тыс. контрактов Δ FUTOI">
-      <button data-mln="1">1</button>
-      <button data-mln="5" class="on">5</button>
-      <button data-mln="10">10</button>
-      <button data-mln="20">20</button>
+    <div class="mode" id="chartModes" hidden>
+      <button class="tab active" data-chart="cluster">Сигнал</button>
     </div>
     <div id="tfGroup" style="display:flex;gap:.12rem;flex-wrap:wrap"></div>
     <span class="px" id="ohlc" title="">—</span>
-    <button class="primary" id="openOpt" title="Опционная конструкция · O">Опцион</button>
+    <button class="primary" id="openOpt" title="Опционная конструкция · O" hidden>Опцион</button>
     <button class="tog on" id="togDock" title="Выводы справа">Выводы</button>
     <span class="spacer"></span>
     <span class="pill" id="livePill">…</span>
@@ -351,16 +339,16 @@
   </div>
   <div class="trade-strip" id="tradeStrip">
     <span class="verdict wait" id="tradeVerdict">…</span>
-    <span class="meta" id="tradeMeta">наведи на кружок Ф/Ю</span>
+    <span class="meta" id="tradeMeta">сигнал по живому ФУТОИ</span>
     <span class="spacer"></span>
     <button type="button" class="tog" id="jumpMarks">к меткам</button>
     <button type="button" class="tog" id="jumpNow">к цене</button>
   </div>
   <div class="legend" id="legend">
-    <span><i class="dotf" style="background:#26c281;color:#062214">Ф</i>/<i class="dotf" style="background:#26c281;color:#062214">Ю</i>лонг</span>
-    <span><i class="dotf" style="background:#ef5350;color:#fff">Ф</i>/<i class="dotf" style="background:#ef5350;color:#fff">Ю</i>шорт</span>
-    <span><i class="dotf" style="background:#94a3b8;color:#fff;border-radius:2px">□</i>закрытие</span>
-    <span class="hint">Как у Трубина: кружок Ф/Ю + размер · hover «Уровни бара».</span>
+    <span><i class="dotf" style="background:#26c281;color:#062214">▲</i> вход лонг</span>
+    <span><i class="dotf" style="background:#ef5350;color:#fff">▼</i> вход шорт</span>
+    <span><i class="dotf" style="background:#94a3b8;color:#fff;border-radius:2px">□</i> выход · юрики закрыли 8 000</span>
+    <span class="hint" id="signalHud">ФУТОИ …</span>
   </div>
   <div class="more-panel" id="morePanel">
     <span class="bbo" id="bbo"></span>
@@ -437,7 +425,7 @@
         </section>
       </div>
       <aside class="side" id="analysisDock">
-        <div class="dock-head">Выводы<div class="side-note">Сверху решение по фейду закрытия физиков: входить или ждать, и когда выходить. Ниже фон рынка, это не вторая команда.</div></div>
+        <div class="dock-head">Сигнал<div class="side-note">Живой ФУТОИ: закрытие физиков за 60 минут и закрытие юриков для выхода.</div></div>
         <div id="decisionCard" class="decision wait"><div class="now">Загрузка решения…</div></div>
         <div id="meta"></div>
         <div id="deskSide"></div>
@@ -508,7 +496,7 @@
     const $ = id => document.getElementById(id);
     const state = {
       ticker: "Si", name: "USD/RUB", tf: "60", history: "auto", view: "chart",
-      chartMode: "cluster", volFilter: 5, showTrades: false, showClose: true, markerIndex: {},
+      chartMode: "cluster", volFilter: 0, showTrades: false, showClose: false, markerIndex: {},
       instruments: [], data: null, watch: {}, quotes: {},
       layersOn: { clusters:true, stops:false },
       showWho: { fiz:true, yur:true },
@@ -549,12 +537,11 @@
     if (params.get("view") === "options") state.view = "options";
     if (params.get("view") === "crisis") state.view = "crisis";
     if (params.get("chart")) state.chartMode = params.get("chart");
-    // Live chart: default day = today (MSK≈UTC+3; use local calendar date in browser / server MSK)
+    // Live chart opens on the Moscow session date. A past day in the link freezes candles.
     (function initDay() {
-      if (params.get("day")) { $("day").value = params.get("day"); return; }
-      // Moscow date roughly: UTC+3
-      const d = new Date(Date.now() + 3 * 3600 * 1000);
-      $("day").value = d.toISOString().slice(0, 10);
+      const today = new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10);
+      const requested = params.get("day");
+      $("day").value = (!requested || requested < today) ? today : requested;
     })();
     $("history").value = state.history;
 
@@ -1054,6 +1041,9 @@
       const flow = (p.fiz_long_close != null)
         ? ` Сейчас закрытие физиков за 60 минут: лонг ${fmt(p.fiz_long_close)}, шорт ${fmt(p.fiz_short_close)}.`
         : "";
+      const yur = (p.d_yur_long != null)
+        ? ` Юрики на последнем срезе: лонг ${fmt(p.d_yur_long)}, шорт ${fmt(p.d_yur_short)}.`
+        : "";
       const days = p.days_left != null ? ` До последнего дня контракта ${p.days_left} торг. дн.` : "";
       if (open && open.side) {
         const side = open.side === "short" ? "шорт" : "лонг";
@@ -1065,7 +1055,7 @@
             ? (p.reason || "Пора закрывать позицию.")
             : `Сейчас держим ${side} ${lots || "—"} Si, вход ${fmtPx(open.entry)}.`,
           entry: `Вход уже сделан по ${fmtPx(open.entry)}.`,
-          exit: exitRule + (exiting ? ` ${p.reason || ""}` : " Сигнала выхода сейчас нет."),
+          exit: exitRule + yur + (exiting ? ` ${p.reason || ""}` : " Сигнала выхода сейчас нет."),
           size: lots ? `Размер: ${lots} Si.` : "",
         };
       }
@@ -1076,7 +1066,7 @@
           verdict: `ВХОД · ${side.toUpperCase()}`,
           now: `Сейчас можно входить в ${side} ${lots || "—"} Si. ${p.reason || ""}`,
           entry: entryRule + flow,
-          exit: exitRule,
+          exit: exitRule + yur,
           size: `Размер: ${lots || "—"} Si, 50% депозита, ГО ${fmtPx(p.go)} ₽. Paper по bid/ask.`,
         };
       }
@@ -1085,7 +1075,7 @@
         verdict: "ЖДАТЬ",
         now: p.reason || "Сейчас в сделку не входим.",
         entry: entryRule + flow + days,
-        exit: exitRule + " Пока позиции нет, выходить не из чего.",
+        exit: exitRule + yur + " Пока позиции нет, выходить не из чего.",
         size: lots ? `На следующий вход: ${lots} Si, 50% депозита.` : "Размер посчитается в момент входа.",
       };
     }
@@ -1486,77 +1476,37 @@
       opt.geom = { pad, w, h, spots, expiry, current, lastSpot, y0, y1, xOf, yOf };
     }
 
+    function candleTimeFor(ts) {
+      const candles = state.data?.candles || [];
+      if (!candles.length || !Number.isFinite(ts)) return null;
+      let best = candles[0].time;
+      for (const c of candles) {
+        if (c.time <= ts) best = c.time;
+        else break;
+      }
+      return best;
+    }
     function markers() {
       if (!state.data) return [];
-      if (state.chartMode === "volume" || state.chartMode === "delta") return [];
-      if (!state.layersOn.clusters) return [];
-      const L = state.data.layers || {};
-      const mln = state.volFilter || 0;
-      const minCtr = mln ? mln * 1000 : 0;
-      const showClose = state.showClose !== false;
-      // Collect all large events; LWC allows only 1 marker per time — pick the largest
-      // (как у Трубина: кружок Ф/Ю, без каши Ю+/Ф− на каждой свече).
       const byT = new Map();
-      const index = {};
-      const consider = (m) => {
-        const t = Number(m.time);
-        if (!Number.isFinite(t)) return;
-        const whoRaw = String(m.who || "");
-        const isYur = whoRaw === "yur" || String(m.kind||"").includes("cluster_u") || /юр|^U\b/i.test(`${m.label||""} ${m.note||""}`);
-        if (isYur && !state.showWho.yur) return;
-        if (!isYur && !state.showWho.fiz) return;
-        const action = String(m.action || (/close|закр/i.test(`${m.kind||""} ${m.label||""}`) ? "close" : "open"));
-        if (action === "close" && !showClose) return;
-        const side = String(m.side || (/short|шорт/i.test(`${m.kind||""} ${m.label||""}`) ? "short" : "long"));
-        const ctr = Math.abs(Number(m.contracts) || 0);
-        const acc = Math.abs(Number(m.accounts) || 0);
-        if (minCtr && ctr < minCtr) return;
-        const isShort = side === "short";
-        const isClose = action === "close";
-        // Prefer opens slightly so chart reads like Cluster Search (opens first).
-        const score = ctr * 10 + acc + (isClose ? 0 : 500) + (isYur ? 30 : 0);
-        const detail = {
-          time: t, who: isYur ? "Ю" : "Ф", whoKey: isYur ? "yur" : "fiz",
-          side, action, contracts: ctr, accounts: acc,
-          price: Number(m.price) || null, label: m.label || "", note: m.note || "",
-          _score: score,
+      for (const m of (state.data.signal_marks || [])) {
+        const raw = Number(m.time);
+        const t = candleTimeFor(raw);
+        if (t == null) continue;
+        const entry = m.kind === "entry";
+        const short = m.side === "short";
+        const mark = {
+          time: t,
+          position: entry ? (short ? "aboveBar" : "belowBar") : "aboveBar",
+          color: entry ? (short ? "#ef5350" : "#26a69a") : "#94a3b8",
+          shape: entry ? (short ? "arrowDown" : "arrowUp") : "square",
+          text: entry ? (short ? "вход шорт" : "вход лонг") : (m.label || "выход"),
         };
-        if (!index[t]) index[t] = { events: [], top: null };
-        index[t].events.push(detail);
-        if (!index[t].top || score > index[t].top._score) index[t].top = detail;
-        const who = isYur ? "Ю" : "Ф";
-        // Как на видео: зелёный=лонг, красный=шорт; буква Ф/Ю; рядом размер
-        const color = isClose
-          ? (isYur ? "#b45309" : "#94a3b8")
-          : (isShort ? "#ef5350" : "#26a69a");
-        let position = isShort ? "aboveBar" : "belowBar";
-        if (isClose) position = isShort ? "belowBar" : "aboveBar";
-        const size = ctr >= (minCtr || 1000) * 8 ? 2 : 1;
-        const kTxt = ctr >= 1000 ? (ctr >= 10000 ? Math.round(ctr / 1000) + "к" : (ctr / 1000).toFixed(1).replace(".0", "") + "к") : String(ctr);
-        const text = who + " " + (isClose ? "×" : (isShort ? "−" : "+")) + kTxt;
         const prev = byT.get(t);
-        if (!prev || score >= prev._score) {
-          byT.set(t, {
-            time: t, position, color,
-            shape: isClose ? "square" : "circle",
-            text,
-            size,
-            _score: score,
-            _ctr: ctr,
-          });
-        }
-      };
-      for (const m of (L.clusters || [])) consider(m);
-      // Cap density: keep largest ~48 markers so candles stay readable
-      let ranked = [...byT.values()].sort((a, b) => (b._ctr || 0) - (a._ctr || 0));
-      if (ranked.length > 48) {
-        const keep = new Set(ranked.slice(0, 48).map(m => m.time));
-        ranked = ranked.filter(m => keep.has(m.time));
+        // One marker per candle: entry wins over exit.
+        if (!prev || (entry && prev.shape === "square")) byT.set(t, mark);
       }
-      state.markerIndex = index;
-      const out = ranked.map(m => { delete m._score; delete m._ctr; return m; });
-      out.sort((a, b) => a.time - b.time);
-      return out;
+      return [...byT.values()].sort((a, b) => a.time - b.time);
     }
 
     function setOptionLines() {
@@ -1574,23 +1524,10 @@
       }
     }
 
-    function setLevels(levels) {
+    function setLevels(_levels) {
       state.priceLines.forEach(l => { try { candleSeries.removePriceLine(l); } catch(e){} });
       state.priceLines = [];
-      const top = [...(levels||[])].sort((a,b)=>b.contracts-a.contracts).slice(0,4);
-      for (const lv of top) {
-        const isYur = lv.yur > lv.fiz;
-        if (isYur && !state.showWho.yur) continue;
-        if (!isYur && !state.showWho.fiz) continue;
-        state.priceLines.push(candleSeries.createPriceLine({
-          price: lv.price,
-          color: lv.yur > lv.fiz ? "rgba(251,191,36,.85)" : "rgba(125,211,252,.85)",
-          lineWidth: 1, lineStyle: 2, axisLabelVisible: true,
-          title: lv.yur > lv.fiz ? "Ю" : "Ф",
-        }));
-      }
-      setOptionLines();
-      if (state.desk) setWallLines(state.desk);
+      state.wallLines = [];
     }
 
     function renderHistBit(d) {
@@ -1600,7 +1537,7 @@
       const net = s.net || 0;
       const el = $("histBit");
       if (!el) return;
-      el.textContent = `история ${n} сд. WR ${wr} net ${net>0?"+":""}${fmt(net)}`;
+      el.textContent = "";
       el.title = "Наивный бэктест стреддла конфликта Ф/Ю, не live-сигнал. «Взять» смотрит фейд закрытия физиков.";
     }
 
@@ -2228,8 +2165,8 @@
     document.querySelectorAll("#chartModes .tab").forEach(btn => {
       btn.onclick = () => setChartMode(btn.dataset.chart);
     });
-    $("whoYur").onchange = () => { state.showWho.yur = $("whoYur").checked; candleSeries.setMarkers(markers()); setLevels(state.data?.levels); };
-    $("whoFiz").onchange = () => { state.showWho.fiz = $("whoFiz").checked; candleSeries.setMarkers(markers()); setLevels(state.data?.levels); };
+    if ($("whoYur")) $("whoYur").onchange = () => { state.showWho.yur = $("whoYur").checked; candleSeries.setMarkers(markers()); setLevels(state.data?.levels); };
+    if ($("whoFiz")) $("whoFiz").onchange = () => { state.showWho.fiz = $("whoFiz").checked; candleSeries.setMarkers(markers()); setLevels(state.data?.levels); };
     if ($("whoClose")) $("whoClose").onchange = () => {
       state.showClose = $("whoClose").checked;
       candleSeries.setMarkers(markers());
