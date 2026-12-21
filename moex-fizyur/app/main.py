@@ -44,6 +44,7 @@ from app import crisis as crisis_audit
 from app.combo import EQUITY_DEFAULT
 from app.fiz_fade import build_plan, live_payload, signal_marks
 from app import combo_trader
+from app import telegram_notify
 from app.patterns import backtest_playbook, live_pattern_hits
 from app.yur_follow import follow_large_player
 
@@ -415,6 +416,70 @@ def setup_save(
     else:
         body = f"<h1 class='warn'>Сохранено</h1><p class='err'>Проверка: {msg}</p><p class='warn'>С cloud login/password часто не работает — добавь token.</p><a class='btn' href='/setup'>Назад</a>"
     return _setup_html("Готово", body)
+
+
+def _telegram_setup_html(body: str) -> str:
+    return f"""<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>Telegram для сигналов Si</title>
+  <style>{_field_css()}</style>
+</head>
+<body>
+  <h1>Сигналы Si в Telegram</h1>
+  {body}
+  <p><a href="/">← к терминалу</a></p>
+</body>
+</html>"""
+
+
+@app.get("/setup/telegram", response_class=HTMLResponse)
+def telegram_setup_page() -> str:
+    if telegram_notify.configured():
+        return _telegram_setup_html("<p class='ok'>Бот уже подключён. Сигналы входа и выхода будут приходить в Telegram.</p>")
+    status = "<p class='hint'>Токен в этот чат не нужен. Вставьте его только в форму ниже.</p>"
+    return _telegram_setup_html(
+        status
+        + """
+  <form method="post" action="/setup/telegram">
+    <label for="code">Код подключения</label>
+    <input id="code" name="code" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off">
+    <label for="token">Токен бота</label>
+    <textarea id="token" name="token" rows="3" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="токен из BotFather"></textarea>
+    <button type="submit">Подключить</button>
+  </form>
+  <p class="hint">Сначала напишите боту /start, потом отправьте форму. Код подключения действует один раз после успешной привязки.</p>
+"""
+    )
+
+
+@app.post("/setup/telegram", response_class=HTMLResponse)
+def telegram_setup_save(code: str = Form(""), token: str = Form("")) -> str:
+    if telegram_notify.setup_closed() and telegram_notify.configured():
+        return _telegram_setup_html("<p class='ok'>Бот уже подключён.</p>")
+    if not telegram_notify.setup_code_ok(code):
+        return _telegram_setup_html("<p class='err'>Код подключения неверный.</p><p><a href='/setup/telegram'>Назад</a></p>")
+    stored_token = token.strip() or telegram_notify._token()
+    identity = telegram_notify.bot_identity(stored_token)
+    if not identity:
+        return _telegram_setup_html("<p class='err'>Telegram не принял токен. Проверьте, что токен новый и скопирован целиком.</p><p><a href='/setup/telegram'>Назад</a></p>")
+    chat_id = telegram_notify.private_chat_id(stored_token)
+    if not chat_id:
+        telegram_notify.save_credentials(stored_token, "", str(identity.get("username") or ""))
+        username = identity.get("username") or "боту"
+        return _telegram_setup_html(
+            f"<p class='warn'>Токен принят, бот @{username}. Напишите ему /start и нажмите «Подключить» ещё раз. Поле токена можно оставить пустым.</p>"
+            "<p><a href='/setup/telegram'>Повторить</a></p>"
+        )
+    telegram_notify.save_credentials(stored_token, chat_id, str(identity.get("username") or ""), setup_closed=True)
+    sent = telegram_notify.send(
+        "Si · Telegram подключён.\nСюда будут приходить вход и выход по фейду физиков.\nБумажный счёт. Заявка на биржу не уходит."
+    )
+    if not sent:
+        return _telegram_setup_html("<p class='warn'>Чат найден, но проверочное сообщение не ушло. Напишите боту /start и повторите.</p>")
+    return _telegram_setup_html("<p class='ok'>Готово. Проверочное сообщение уже в Telegram.</p>")
 
 
 @app.get("/")

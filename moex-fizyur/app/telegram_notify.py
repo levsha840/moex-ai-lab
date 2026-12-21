@@ -1,20 +1,111 @@
 """Send Si fade trade signals to Telegram. Missing credentials are a no-op."""
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import os
 from typing import Any
 
 import httpx
 
+from app.paths import data_file
+
 TERMINAL_URL = "https://moex-si-terminal-production.up.railway.app/"
+STORE_PATH = data_file("telegram.json")
+
+
+def _stored() -> dict[str, Any]:
+    path = data_file("telegram.json")
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _token() -> str:
-    return (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+    env = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+    if env:
+        return env
+    return str(_stored().get("token") or "").strip()
 
 
 def _chat_id() -> str:
-    return (os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
+    env = (os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
+    if env:
+        return env
+    return str(_stored().get("chat_id") or "").strip()
+
+
+def setup_closed() -> bool:
+    return bool(_stored().get("setup_closed"))
+
+
+def save_credentials(token: str, chat_id: str, bot_username: str = "", *, setup_closed: bool = False) -> None:
+    path = data_file("telegram.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "token": token.strip(),
+        "chat_id": str(chat_id).strip(),
+        "bot_username": bot_username.strip(),
+        "setup_closed": bool(setup_closed),
+    }
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    path.chmod(0o600)
+
+
+def setup_code_ok(code: str) -> bool:
+    expected = (os.environ.get("TELEGRAM_SETUP_SHA256") or "").strip().lower()
+    if not expected or not code.strip():
+        return False
+    digest = hashlib.sha256(code.strip().encode("utf-8")).hexdigest()
+    return hmac.compare_digest(digest, expected)
+
+
+def bot_identity(token: str) -> dict[str, Any] | None:
+    token = token.strip()
+    if not token:
+        return None
+    try:
+        response = httpx.get(f"https://api.telegram.org/bot{token}/getMe", timeout=8.0)
+        payload = response.json()
+    except Exception:
+        return None
+    if not response.is_success or not isinstance(payload, dict) or not payload.get("ok"):
+        return None
+    result = payload.get("result") or {}
+    return result if isinstance(result, dict) else None
+
+
+def private_chat_id(token: str) -> str | None:
+    """Return the latest private chat that wrote to the bot, if Telegram still has the update."""
+    token = token.strip()
+    if not token:
+        return None
+    try:
+        httpx.post(f"https://api.telegram.org/bot{token}/deleteWebhook", timeout=8.0)
+        response = httpx.get(
+            f"https://api.telegram.org/bot{token}/getUpdates",
+            params={"limit": 20, "timeout": 0},
+            timeout=8.0,
+        )
+        payload = response.json()
+    except Exception:
+        return None
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return None
+    chat_id = None
+    for item in payload.get("result") or []:
+        if not isinstance(item, dict):
+            continue
+        message = item.get("message") or item.get("edited_message") or {}
+        chat = message.get("chat") or {}
+        if chat.get("type") == "private" and chat.get("id") is not None:
+            chat_id = str(chat["id"])
+    return chat_id
 
 
 def configured() -> bool:

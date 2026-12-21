@@ -2,11 +2,27 @@ from app import telegram_notify
 from app.combo_trader import _notify_once, load_state, save_state, _empty_state
 
 
-def test_send_is_noop_without_credentials(monkeypatch):
+def test_send_is_noop_without_credentials(monkeypatch, tmp_path):
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
     assert telegram_notify.configured() is False
     assert telegram_notify.send("Si · вход шорт") is False
+
+
+def test_saved_file_configures_telegram_without_env(monkeypatch, tmp_path):
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    telegram_notify.save_credentials("123:abc", "42", "si_bot")
+    assert telegram_notify.configured() is True
+    assert telegram_notify._chat_id() == "42"
+
+
+def test_setup_code_matches_only_configured_hash(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_SETUP_SHA256", "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b")
+    assert telegram_notify.setup_code_ok("secret") is True
+    assert telegram_notify.setup_code_ok("other") is False
 
 
 def test_entry_text_names_side_size_and_paper_only():
