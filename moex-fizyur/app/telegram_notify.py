@@ -131,11 +131,11 @@ def send(text: str) -> bool:
     return bool(response.is_success and isinstance(payload, dict) and payload.get("ok"))
 
 
-def entry_text(plan: dict[str, Any], *, lots: int, price: float, secid: str) -> str:
+def entry_text(plan: dict[str, Any], *, lots: int, price: float, secid: str, label: str = "Si") -> str:
     side = "лонг" if plan.get("action") == "long" else "шорт"
     stamp = plan.get("systime") or plan.get("snapshot_time") or ""
     lines = [
-        f"Si · вход {side}",
+        f"{label} · вход {side}",
         f"{secid}, {lots} конт. по {price:.0f}",
         str(plan.get("reason") or "сигнал фейда"),
     ]
@@ -146,9 +146,9 @@ def entry_text(plan: dict[str, Any], *, lots: int, price: float, secid: str) -> 
     return "\n".join(lines)
 
 
-def exit_text(reason: str, *, secid: str, side: str | None) -> str:
+def exit_text(reason: str, *, secid: str, side: str | None, label: str = "Si") -> str:
     held = {"long": "лонг", "short": "шорт"}.get(str(side or ""), "")
-    title = f"Si · выход из {held}" if held else "Si · выход"
+    title = f"{label} · выход из {held}" if held else f"{label} · выход"
     lines = [
         title,
         reason,

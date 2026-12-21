@@ -25,20 +25,21 @@ def _empty() -> dict[str, Any]:
     }
 
 
-def reset_account(capital: float = DEFAULT_CAPITAL) -> dict[str, Any]:
+def reset_account(capital: float = DEFAULT_CAPITAL, store=None) -> dict[str, Any]:
     acc = _empty()
     acc["capital"] = float(capital)
     acc["peak_equity"] = float(capital)
-    save_account(acc)
+    save_account(acc, store=store)
     return acc
 
 
-def load_account() -> dict[str, Any]:
+def load_account(store=None) -> dict[str, Any]:
+    path = store or STORE
     with _LOCK:
-        if not STORE.exists():
+        if not path.exists():
             return _empty()
         try:
-            data = json.loads(STORE.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return _empty()
         data.setdefault("capital", DEFAULT_CAPITAL)
@@ -50,10 +51,11 @@ def load_account() -> dict[str, Any]:
         return data
 
 
-def save_account(acc: dict[str, Any]) -> None:
+def save_account(acc: dict[str, Any], store=None) -> None:
+    path = store or STORE
     with _LOCK:
-        STORE.parent.mkdir(parents=True, exist_ok=True)
-        STORE.write_text(json.dumps(acc, ensure_ascii=False, indent=2), encoding="utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(acc, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def go_used(acc: dict[str, Any], marks: dict[str, dict[str, Any]] | None = None) -> float:
