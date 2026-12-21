@@ -347,7 +347,7 @@
   <div class="legend" id="legend">
     <span><i class="dotf" style="background:#26c281;color:#062214">▲</i> вход лонг</span>
     <span><i class="dotf" style="background:#ef5350;color:#fff">▼</i> вход шорт</span>
-    <span><i class="dotf" style="background:#94a3b8;color:#fff;border-radius:2px">□</i> выход · юрики закрыли 8 000</span>
+    <span id="exitLegend"><i class="dotf" style="background:#94a3b8;color:#fff;border-radius:2px">□</i> выход · юрики закрыли 8 000</span>
     <span class="hint" id="signalHud">ФУТОИ …</span>
   </div>
   <div class="more-panel" id="morePanel">
@@ -425,7 +425,7 @@
         </section>
       </div>
       <aside class="side" id="analysisDock">
-        <div class="dock-head">Сигнал<div class="side-note">Живой ФУТОИ: закрытие физиков за 60 минут и закрытие юриков для выхода.</div></div>
+        <div class="dock-head">Сигнал<div class="side-note" id="signalNote">Живой ФУТОИ: закрытие физиков за 60 минут и закрытие юриков для выхода.</div></div>
         <div id="decisionCard" class="decision wait"><div class="now">Загрузка решения…</div></div>
         <div id="meta"></div>
         <div id="deskSide"></div>
@@ -796,7 +796,17 @@
       const q = new URLSearchParams({ ticker:state.ticker, tf:state.tf, day:$("day").value, history:state.history, view:state.view, chart:state.chartMode });
       history.replaceState(null, "", "?" + q.toString());
     }
-    function updateSym() { $("symLabel").textContent = state.ticker; $("symName").textContent = state.name; }
+    function updateSym() {
+      $("symLabel").textContent = state.ticker;
+      $("symName").textContent = state.name;
+      const btc = state.ticker === "BT";
+      if ($("exitLegend")) $("exitLegend").innerHTML = btc
+        ? `<i class="dotf" style="background:#94a3b8;color:#fff;border-radius:2px">□</i> выход · 12 срезов, около 60 минут`
+        : `<i class="dotf" style="background:#94a3b8;color:#fff;border-radius:2px">□</i> выход · юрики закрыли 8 000`;
+      if ($("signalNote")) $("signalNote").textContent = btc
+        ? "Живой ФУТОИ BT: закрытие физиков за 60 минут выше 95-го процентиля прошлых дней. Выход через 60 минут."
+        : "Живой ФУТОИ: закрытие физиков за 60 минут и закрытие юриков для выхода.";
+    }
     function openOptWin() {
       state.view = "options";
       $("optWin").classList.add("open");
