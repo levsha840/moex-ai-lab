@@ -859,6 +859,14 @@ def instruments() -> dict:
             {"ticker": "RI", "name": "RTS Index", "label": "RTS Index (RI)", "secid": "RIU6"},
         ]
         return {"instruments": items, "count": len(items), "error": str(exc)}
+    for item in items:
+        if item.get("ticker") == "BT":
+            try:
+                item["secid"] = btc_trader.tradable_contract(client)
+            except Exception:  # noqa: BLE001
+                pass
+            item["name"] = "Bitcoin"
+            item["label"] = "Bitcoin (BT)"
     return {"instruments": items, "count": len(items)}
 
 
