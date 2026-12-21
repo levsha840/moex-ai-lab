@@ -1082,7 +1082,7 @@
           now: `Сейчас можно входить в ${side} ${lots || "—"} ${state.ticker}. ${p.reason || ""}`,
           entry: entryRule + flow,
           exit: exitRule + yur,
-          size: `Размер: ${lots || "—"} ${state.ticker}, 50% депозита, ГО ${fmtPx(p.go)} ₽. Paper по bid/ask.`,
+          size: `Размер: ${lots || "—"} ${state.ticker}, 10% депозита, ГО ${fmtPx(p.go)} ₽. Paper по bid/ask.`,
         };
       }
       return {
@@ -1091,7 +1091,7 @@
         now: p.reason || "Сейчас в сделку не входим.",
         entry: entryRule + flow + days,
         exit: exitRule + yur + " Пока позиции нет, выходить не из чего.",
-        size: lots ? `На следующий вход: ${lots} ${state.ticker}, 50% депозита.` : "Размер посчитается в момент входа.",
+        size: lots ? `На следующий вход: ${lots} ${state.ticker}, 10% депозита.` : `10% депозита, ГО ${fmtPx(p.go)} ₽. На 1 контракт сейчас не хватает.`,
       };
     }
     function renderDecision() {
@@ -1765,14 +1765,13 @@
     async function refreshPaper() {
       const btc = state.ticker === "BT";
       const [paperRes, comboRes] = await Promise.all([
-        fetch(btc ? "/api/btc/status" : "/api/paper"),
-        btc ? Promise.resolve(null) : fetch("/api/combo/status").catch(() => null),
+        fetch("/api/paper"),
+        fetch(btc ? "/api/btc/status" : "/api/combo/status").catch(() => null),
       ]);
-      const payload = await paperRes.json();
+      const data = await paperRes.json();
       if (!paperRes.ok) return;
-      const data = btc ? (payload.account || {}) : payload;
       state.paper = data;
-      let combo = btc ? payload : null;
+      let combo = null;
       if (comboRes && comboRes.ok) combo = await comboRes.json().catch(() => null);
       renderAccountDock(data, combo);
       const pos = (data.positions || []).find(p => p.ticker === state.ticker || p.secid === state.data?.secid);

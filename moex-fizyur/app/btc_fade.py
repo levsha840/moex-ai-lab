@@ -109,6 +109,7 @@ def build_plan(
     go: float = 0.0,
     open_side: str | None = None,
     entry_time: str | None = None,
+    free: float | None = None,
 ) -> dict[str, Any]:
     day = today or date.today()
     history = list(prior_snaps or []) + list(snaps)
@@ -124,7 +125,7 @@ def build_plan(
             days_left = trading_days_left(day, expiry_day)
         except ValueError:
             expiry_day = None
-    lots = lots_for_deposit(equity, go)
+    lots = lots_for_deposit(equity, go, free=free)
     side = entry_side(deltas, threshold)
     near_expiry = days_left is not None and days_left <= EXPIRY_SKIP_DAYS
     held = snaps_after(snaps, entry_time or "")
@@ -148,7 +149,7 @@ def build_plan(
     elif near_expiry:
         reason = f"до экспирации {days_left} торг. дн., новый вход пропускаем"
     elif side and lots <= 0:
-        reason = "сигнал есть, но 50% депозита не хватает на 1 контракт"
+        reason = "сигнал есть, но 10% депозита не хватает на 1 контракт"
     elif side:
         action = side
         closed_side = "лонг" if side == "short" else "шорт"
@@ -198,7 +199,7 @@ def live_payload(plan: dict[str, Any]) -> dict[str, Any]:
         "in_session": True,
         "score": None,
         "structure": "btc_fade",
-        "unit": "фьючерс BT, 50% депозита",
+        "unit": "фьючерс BT, 10% депозита",
         "planned_lots": plan.get("planned_lots"),
         "fiz_long_close": plan.get("fiz_long_close"),
         "fiz_short_close": plan.get("fiz_short_close"),

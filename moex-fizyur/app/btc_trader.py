@@ -16,7 +16,7 @@ from app import telegram_notify
 from app.paths import data_file
 
 STATE_PATH = data_file("btc_trader.json")
-ACCOUNT_PATH = data_file("paper_btc.json")
+ACCOUNT_PATH = paper_book.STORE
 _LOCK = threading.Lock()
 _THREAD: threading.Thread | None = None
 _STOP = threading.Event()
@@ -68,11 +68,11 @@ def save_state(state: dict[str, Any]) -> None:
 
 
 def load_account() -> dict[str, Any]:
-    return paper_book.load_account(store=ACCOUNT_PATH)
+    return paper_book.load_account()
 
 
 def save_account(acc: dict[str, Any]) -> None:
-    paper_book.save_account(acc, store=ACCOUNT_PATH)
+    paper_book.save_account(acc)
 
 
 def tradable_contract(client: Any, on_date: str | None = None) -> str:
@@ -146,20 +146,21 @@ def _fill_price(side: str, bid: float | None, offer: float | None, last: float |
 
 
 def _paper_fill(*, secid: str, side: str, qty: int, price: float, fee: float, margin: float, stepprice: float) -> None:
-    acc = load_account()
-    acc = paper_book.apply_fill(
-        acc,
-        secid=secid,
-        ticker=TICKER,
-        side=side,
-        qty=qty,
-        price=price,
-        stepprice=stepprice,
-        fee=fee,
-        initial_margin=margin,
-        kind="future",
-    )
-    save_account(acc)
+    def mutate(acc: dict[str, Any]) -> dict[str, Any]:
+        return paper_book.apply_fill(
+            acc,
+            secid=secid,
+            ticker=TICKER,
+            side=side,
+            qty=qty,
+            price=price,
+            stepprice=stepprice,
+            fee=fee,
+            initial_margin=margin,
+            kind="future",
+        )
+
+    paper_book.update_account(mutate)
 
 
 def _expiry(sec: dict[str, Any]) -> str | None:
@@ -246,6 +247,11 @@ def market(client: Any, *, force: bool = False) -> dict[str, Any]:
     return data
 
 
+def _marked(client: Any, mkt: dict[str, Any]) -> dict[str, Any]:
+    acc = load_account()
+    return paper_book.mark_account(acc, paper_book.quote_marks(client, acc, _marks(mkt)))
+
+
 def _marks(mkt: dict[str, Any]) -> dict[str, Any]:
     return {
         mkt["secid"]: {
@@ -261,11 +267,9 @@ def _marks(mkt: dict[str, Any]) -> dict[str, Any]:
 def plan_now(client: Any, *, force: bool = False) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     state = load_state()
     acc = load_account()
-    if not acc.get("fills") and float(acc.get("capital") or 0) != paper_book.DEFAULT_CAPITAL:
-        acc = paper_book.reset_account(paper_book.DEFAULT_CAPITAL, store=ACCOUNT_PATH)
     mkt = market(client, force=force)
-    marked = paper_book.mark_account(acc, _marks(mkt))
-    positions = list(marked.get("positions") or [])
+    marked = _marked(client, mkt)
+    positions = paper_book.own_positions(marked, TICKER)
     open_pos = state.get("open") or {}
     plan = build_plan(
         mkt["snaps"],
@@ -276,6 +280,7 @@ def plan_now(client: Any, *, force: bool = False) -> tuple[dict[str, Any], dict[
         go=float(mkt["go"]),
         open_side=_open_side(state, positions),
         entry_time=str(open_pos.get("snapshot_time") or ""),
+        free=float(marked.get("free") or 0),
     )
     plan["secid"] = mkt["secid"]
     plan["last"] = mkt.get("last")
@@ -292,6 +297,8 @@ def _close_all(client: Any, reason: str, fee_one: float, stepprice: float) -> st
     acc = load_account()
     notes = []
     for secid, pos in list((acc.get("positions") or {}).items()):
+        if str(pos.get("ticker") or "") != TICKER and not str(secid).startswith(TICKER):
+            continue
         qty = abs(int(pos.get("qty") or 0))
         if qty <= 0:
             continue
@@ -312,7 +319,7 @@ def _close_all(client: Any, reason: str, fee_one: float, stepprice: float) -> st
     return reason + (": " + ", ".join(notes) if notes else "")
 
 
-def _enter(state: dict[str, Any], plan: dict[str, Any], mkt: dict[str, Any], equity: float) -> str | None:
+def _enter(state: dict[str, Any], plan: dict[str, Any], mkt: dict[str, Any], equity: float, free: float) -> str | None:
     signal_time = str(plan.get("systime") or plan.get("snapshot_time") or "")
     if plan.get("action") not in ("long", "short"):
         return None
@@ -328,8 +335,8 @@ def _enter(state: dict[str, Any], plan: dict[str, Any], mkt: dict[str, Any], equ
     go = float(mkt.get("go") or 0)
     if not px or lots <= 0:
         return "сигнал есть, но нет bid/ask или лотов"
-    if lots * go > equity:
-        return f"ГО {lots * go:.0f} больше equity {equity:.0f}"
+    if lots * go > free:
+        return f"ГО {lots * go:.0f} больше свободного equity {free:.0f}"
     fee_one = float(mkt.get("fee_one") or FEE_FALLBACK)
     step = float(mkt.get("stepprice") or STEP_FALLBACK)
     _paper_fill(secid=str(mkt["secid"]), side=fut_side, qty=lots, price=float(px), fee=fee_one * lots, margin=go, stepprice=step)
@@ -370,14 +377,14 @@ def status_payload(
         "telegram": telegram_notify.configured(),
         "updated": state.get("updated"),
         "log": list(state.get("log") or [])[-12:],
-        "note": "Виртуальный счёт BT. Paper по фейду закрытия физиков. Заявка на биржу не уходит.",
+        "note": "Общий виртуальный счёт Si и BT. Paper по фейду закрытия физиков. Заявка на биржу не уходит.",
     }
 
 
 def step(client: Any) -> dict[str, Any]:
     plan, mkt, marked = plan_now(client, force=True)
     state = load_state()
-    positions = list(marked.get("positions") or [])
+    positions = paper_book.own_positions(marked, TICKER)
     open_pos = state.get("open")
     if not state.get("enabled"):
         return status_payload(state, plan=plan, marked=marked)
@@ -396,7 +403,7 @@ def step(client: Any) -> dict[str, Any]:
             f"bt-exit:{held_secid}:{state['last_signal_time']}:roll",
             telegram_notify.exit_text(msg, secid=held_secid, side=held_side, label="BT"),
         )
-        return status_payload(state, plan=plan, marked=paper_book.mark_account(load_account(), _marks(mkt)))
+        return status_payload(state, plan=plan, marked=_marked(client, mkt))
 
     if positions and plan.get("action") == "exit":
         held_side = str((open_pos or {}).get("side") or _open_side(state, positions) or "")
@@ -409,14 +416,14 @@ def step(client: Any) -> dict[str, Any]:
             f"bt-exit:{held_secid}:{state['last_signal_time']}",
             telegram_notify.exit_text(msg, secid=held_secid or str(mkt.get("secid") or ""), side=held_side, label="BT"),
         )
-        return status_payload(state, plan=plan, marked=paper_book.mark_account(load_account(), _marks(mkt)))
+        return status_payload(state, plan=plan, marked=_marked(client, mkt))
 
     if positions:
         state["updated"] = msk_now().strftime("%Y-%m-%d %H:%M:%S")
         save_state(state)
         return status_payload(state, plan=plan, marked=marked)
 
-    entered = _enter(state, plan, mkt, float(marked["equity"]))
+    entered = _enter(state, plan, mkt, float(marked["equity"]), float(marked.get("free") or marked["equity"]))
     opened_now = bool(entered and entered.startswith(("long", "short")))
     if opened_now:
         _log(state, entered)
@@ -439,18 +446,18 @@ def step(client: Any) -> dict[str, Any]:
                 label="BT",
             ),
         )
-    marked = paper_book.mark_account(load_account(), _marks(mkt))
+    marked = _marked(client, mkt)
     return status_payload(state, plan=plan, marked=marked)
 
 
 def take_signal(client: Any) -> dict[str, Any]:
     plan, mkt, marked = plan_now(client, force=True)
     state = load_state()
-    if list(marked.get("positions") or []):
+    if paper_book.own_positions(marked, TICKER):
         raise ValueError("позиция уже открыта")
     if not plan.get("can_take"):
         raise ValueError(str(plan.get("reason") or "сигнала нет"))
-    entered = _enter(state, plan, mkt, float(marked["equity"]))
+    entered = _enter(state, plan, mkt, float(marked["equity"]), float(marked.get("free") or marked["equity"]))
     if not entered or not entered.startswith(("long", "short")):
         raise ValueError(entered or "сигнал нельзя взять")
     _log(state, "вручную · " + entered)
@@ -466,7 +473,7 @@ def take_signal(client: Any) -> dict[str, Any]:
             label="BT",
         ),
     )
-    marked = paper_book.mark_account(load_account(), _marks(mkt))
+    marked = _marked(client, mkt)
     return status_payload(state, plan=plan, marked=marked)
 
 
@@ -510,7 +517,7 @@ def start_background() -> None:
         return
     acc = load_account()
     if not acc.get("fills") and not acc.get("positions") and not ACCOUNT_PATH.exists():
-        paper_book.reset_account(paper_book.DEFAULT_CAPITAL, store=ACCOUNT_PATH)
+        paper_book.reset_account(paper_book.DEFAULT_CAPITAL)
     state = load_state()
     if not STATE_PATH.exists() or "enabled" not in state:
         state["enabled"] = True

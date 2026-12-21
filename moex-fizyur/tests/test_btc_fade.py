@@ -91,3 +91,33 @@ def test_bitcoin_paper_book_keeps_stepprice(tmp_path):
     # 100 points * 0.08345 * 10 contracts
     assert marked["realized"] == 83.45
     assert marked["positions"] == []
+
+
+def test_shared_book_keeps_si_and_bitcoin_apart(tmp_path, monkeypatch):
+    from app.paper import own_positions
+
+    monkeypatch.setattr("app.paper.STORE", tmp_path / "paper.json")
+    reset_account(100_000)
+    acc = load_account()
+    acc = apply_fill(acc, secid="SiH7", ticker="Si", side="sell", qty=3, price=84419, initial_margin=13286)
+    acc = apply_fill(
+        acc,
+        secid="BTF7",
+        ticker="BT",
+        side="sell",
+        qty=10,
+        price=45000,
+        stepprice=0.08345,
+        initial_margin=978,
+    )
+    save_account(acc)
+    marked = mark_account(
+        load_account(),
+        {
+            "SiH7": {"last": 84419, "stepprice": 1},
+            "BTF7": {"last": 45000, "stepprice": 0.08345},
+        },
+    )
+    assert [row["secid"] for row in own_positions(marked, "Si")] == ["SiH7"]
+    assert [row["secid"] for row in own_positions(marked, "BT")] == ["BTF7"]
+    assert marked["go"] == 3 * 13286 + 10 * 978

@@ -8,7 +8,7 @@ ENTRY_CLOSE = 8000
 EXIT_CLOSE = 8000
 WINDOW = 12  # FUTOI snapshots, about 60 minutes
 EXPIRY_SKIP_DAYS = 5
-DEPOSIT_FRAC = 0.50
+DEPOSIT_FRAC = 0.10
 
 
 def _i(value: Any) -> int:
@@ -88,12 +88,13 @@ def trading_days_left(today: date, expiry: date) -> int:
     return left
 
 
-def lots_for_deposit(equity: float, go: float, frac: float = DEPOSIT_FRAC) -> int:
+def lots_for_deposit(equity: float, go: float, frac: float = DEPOSIT_FRAC, free: float | None = None) -> int:
     if equity <= 0 or go <= 0 or frac <= 0:
         return 0
     budget = equity * frac
     lots = int(budget // go)
-    fit = int(equity // go)
+    available = equity if free is None else max(0.0, free)
+    fit = int(available // go)
     return max(0, min(lots, fit))
 
 
@@ -105,6 +106,7 @@ def build_plan(
     equity: float = 100_000.0,
     go: float = 0.0,
     open_side: str | None = None,
+    free: float | None = None,
 ) -> dict[str, Any]:
     deltas = with_deltas(snaps)
     closed = fiz_close_window(deltas) if deltas else {"long_close": 0, "short_close": 0, "n": 0}
@@ -118,7 +120,7 @@ def build_plan(
             days_left = trading_days_left(day, expiry_day)
         except ValueError:
             expiry_day = None
-    lots = lots_for_deposit(equity, go)
+    lots = lots_for_deposit(equity, go, free=free)
     side = entry_side(deltas)
     near_expiry = days_left is not None and days_left <= EXPIRY_SKIP_DAYS
     action = "wait"
@@ -134,7 +136,7 @@ def build_plan(
     elif near_expiry:
         reason = f"до экспирации {days_left} торг. дн., новый вход пропускаем"
     elif side and lots <= 0:
-        reason = "сигнал есть, но 50% депозита не хватает на 1 контракт"
+        reason = "сигнал есть, но 10% депозита не хватает на 1 контракт"
     elif side:
         action = side
         closed_side = "лонг" if side == "short" else "шорт"
@@ -224,7 +226,7 @@ def live_payload(plan: dict[str, Any]) -> dict[str, Any]:
         "in_session": True,
         "score": None,
         "structure": "fiz_fade",
-        "unit": "фьючерс Si, 50% депозита",
+        "unit": "фьючерс Si, 10% депозита",
         "planned_lots": plan.get("planned_lots"),
         "fiz_long_close": plan.get("fiz_long_close"),
         "fiz_short_close": plan.get("fiz_short_close"),

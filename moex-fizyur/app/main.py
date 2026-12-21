@@ -682,7 +682,7 @@ def _paper_marks(client: MoexClient, acc: dict) -> dict[str, dict[str, Any]]:
 
 
 def _paper_store(ticker: str | None):
-    return btc_trader.ACCOUNT_PATH if ticker == "BT" else None
+    return None
 
 
 @app.get("/api/paper")
@@ -727,28 +727,34 @@ def paper_order(body: PaperOrderIn) -> dict:
     step = float(sec.get("STEPPRICE") or 1) or 1.0
     margin = float(sec.get("INITIALMARGIN") or 0)
     store = _paper_store(ticker)
-    acc0 = paper_book.load_account(store=store)
-    pos0 = (acc0.get("positions") or {}).get(secid) or {}
-    old_qty = int(pos0.get("qty") or 0)
-    signed = body.qty if side == "buy" else -body.qty
-    extra = max(abs(old_qty + signed) - abs(old_qty), 0) * margin
-    used = paper_book.go_used(acc0, {secid: {"initial_margin": margin}})
-    capital = float(acc0.get("capital") or paper_book.DEFAULT_CAPITAL)
-    if extra and used + extra > capital:
-        raise HTTPException(409, f"ГО {used + extra:.0f} ₽ больше капитала {capital:.0f} ₽")
-    acc = paper_book.apply_fill(
-        acc0,
-        secid=secid,
-        ticker=ticker,
-        side=side,
-        qty=body.qty,
-        price=px,
-        stepprice=step,
-        fee=fee,
-        initial_margin=margin,
-    )
-    paper_book.save_account(acc, store=store)
-    marked = paper_book.mark_account(acc, {secid: {"last": last or px, "bid": bid or None, "offer": offer or None, "stepprice": step, "initial_margin": float(sec.get("INITIALMARGIN") or 0) or None}})
+
+    def mutate(acc0: dict) -> dict:
+        pos0 = (acc0.get("positions") or {}).get(secid) or {}
+        old_qty = int(pos0.get("qty") or 0)
+        signed = body.qty if side == "buy" else -body.qty
+        extra = max(abs(old_qty + signed) - abs(old_qty), 0) * margin
+        used = paper_book.go_used(acc0, {secid: {"initial_margin": margin}})
+        capital = float(acc0.get("capital") or paper_book.DEFAULT_CAPITAL)
+        if extra and used + extra > capital:
+            raise HTTPException(409, f"ГО {used + extra:.0f} ₽ больше капитала {capital:.0f} ₽")
+        return paper_book.apply_fill(
+            acc0,
+            secid=secid,
+            ticker=ticker,
+            side=side,
+            qty=body.qty,
+            price=px,
+            stepprice=step,
+            fee=fee,
+            initial_margin=margin,
+        )
+
+    acc = paper_book.update_account(mutate, store=store)
+    try:
+        marks = _paper_marks(client, acc)
+    except Exception:  # noqa: BLE001
+        marks = {secid: {"last": last or px, "bid": bid or None, "offer": offer or None, "stepprice": step, "initial_margin": float(sec.get("INITIALMARGIN") or 0) or None}}
+    marked = paper_book.mark_account(acc, marks)
     marked["fill"] = {"secid": secid, "side": side, "qty": body.qty, "price": px, "fee": round(fee, 2)}
     return marked
 
