@@ -11,6 +11,7 @@ from app.fiz_fade import build_plan, live_payload
 from app.indicator import pivot_futoi_snapshots
 from app.timeutil import msk_now
 from app import paper as paper_book
+from app import telegram_notify
 from app.paths import data_file
 
 STATE_PATH = data_file("combo_trader.json")
@@ -37,6 +38,8 @@ def _empty_state() -> dict[str, Any]:
         "last_error": None,
         "updated": None,
         "log": [],
+        "tg_sent": [],
+        "tg_pending": [],
     }
 
 
@@ -57,6 +60,48 @@ def save_state(state: dict[str, Any]) -> None:
     with _LOCK:
         STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
         STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _notify_once(key: str, text: str) -> None:
+    """Queue a trade signal once. A Telegram failure must not undo the paper fill."""
+    if not key or not text or not telegram_notify.configured():
+        return
+    state = load_state()
+    sent = [str(item) for item in (state.get("tg_sent") or [])]
+    pending = [item for item in (state.get("tg_pending") or []) if isinstance(item, dict)]
+    if key in sent or any(str(item.get("key") or "") == key for item in pending):
+        _flush_notify()
+        return
+    pending.append({"key": key, "text": text})
+    state["tg_pending"] = pending[-20:]
+    save_state(state)
+    _flush_notify()
+
+
+def _flush_notify() -> None:
+    if not telegram_notify.configured():
+        return
+    state = load_state()
+    sent = [str(item) for item in (state.get("tg_sent") or [])]
+    pending = [item for item in (state.get("tg_pending") or []) if isinstance(item, dict)]
+    remain: list[dict[str, Any]] = []
+    changed = False
+    for item in pending:
+        key = str(item.get("key") or "")
+        text = str(item.get("text") or "")
+        if not key or key in sent:
+            changed = True
+            continue
+        if telegram_notify.send(text):
+            sent.append(key)
+            changed = True
+        else:
+            remain.append(item)
+    if not changed and remain == pending:
+        return
+    state["tg_sent"] = sent[-40:]
+    state["tg_pending"] = remain[-20:]
+    save_state(state)
 
 
 def _log(state: dict[str, Any], msg: str) -> None:
@@ -282,19 +327,29 @@ def step(client: Any) -> dict[str, Any]:
 
     held_secid = str((open_pos or {}).get("secid") or (positions[0].get("secid") if positions else "") or "")
     if positions and held_secid and held_secid != str(mkt["secid"]):
+        held_side = str((open_pos or {}).get("side") or "")
         msg = _close_all(client, "смена контракта", float(mkt.get("fee_one") or FEE_FALLBACK))
         state["open"] = None
         state["last_signal_time"] = str(plan.get("systime") or plan.get("snapshot_time") or state.get("last_signal_time") or "")
         _log(state, msg)
         save_state(state)
+        _notify_once(
+            f"exit:{held_secid}:{state['last_signal_time']}:roll",
+            telegram_notify.exit_text(msg, secid=held_secid, side=held_side),
+        )
         return status_payload(client, state, plan=plan, marked=paper_book.mark_account(paper_book.load_account(), _marks(mkt)))
 
     if positions and plan.get("action") == "exit":
+        held_side = str((open_pos or {}).get("side") or _open_side(state, positions) or "")
         msg = _close_all(client, str(plan.get("reason") or "выход"), float(mkt.get("fee_one") or FEE_FALLBACK))
         state["open"] = None
         state["last_signal_time"] = str(plan.get("systime") or plan.get("snapshot_time") or state.get("last_signal_time") or "")
         _log(state, msg)
         save_state(state)
+        _notify_once(
+            f"exit:{held_secid}:{state['last_signal_time']}",
+            telegram_notify.exit_text(msg, secid=held_secid or str(mkt.get("secid") or ""), side=held_side),
+        )
         return status_payload(client, state, plan=plan, marked=paper_book.mark_account(paper_book.load_account(), _marks(mkt)))
 
     if positions:
@@ -312,7 +367,8 @@ def step(client: Any) -> dict[str, Any]:
         return status_payload(client, state, plan=plan, marked=marked)
 
     entered = _enter(state, plan, mkt, float(marked["equity"]))
-    if entered and entered.startswith(("long", "short")):
+    opened_now = bool(entered and entered.startswith(("long", "short")))
+    if opened_now:
         _log(state, entered)
     else:
         wait_msg = entered or str(plan.get("reason") or "жду закрытие физиков")
@@ -321,6 +377,17 @@ def step(client: Any) -> dict[str, Any]:
         else:
             state["updated"] = msk_now().strftime("%Y-%m-%d %H:%M:%S")
     save_state(state)
+    if opened_now:
+        opened = state.get("open") or {}
+        _notify_once(
+            f"entry:{opened.get('signal_time') or ''}:{opened.get('side') or ''}",
+            telegram_notify.entry_text(
+                plan,
+                lots=int(opened.get("lots") or 0),
+                price=float(opened.get("entry") or 0),
+                secid=str(opened.get("secid") or mkt.get("secid") or ""),
+            ),
+        )
     marked = paper_book.mark_account(paper_book.load_account(), _marks(mkt))
     return status_payload(client, state, plan=plan, marked=marked)
 
@@ -339,6 +406,16 @@ def take_signal(client: Any) -> dict[str, Any]:
         raise ValueError(entered or "сигнал нельзя взять")
     _log(state, "вручную · " + entered)
     save_state(state)
+    opened = state.get("open") or {}
+    _notify_once(
+        f"entry:{opened.get('signal_time') or ''}:{opened.get('side') or ''}",
+        telegram_notify.entry_text(
+            plan,
+            lots=int(opened.get("lots") or 0),
+            price=float(opened.get("entry") or 0),
+            secid=str(opened.get("secid") or mkt.get("secid") or ""),
+        ),
+    )
     marked = paper_book.mark_account(paper_book.load_account(), _marks(mkt))
     return status_payload(client, state, plan=plan, marked=marked)
 
@@ -380,6 +457,7 @@ def status_payload(
         "plan": plan,
         "last_action": state.get("last_action"),
         "last_error": state.get("last_error"),
+        "telegram": telegram_notify.configured(),
         "updated": state.get("updated"),
         "log": list(state.get("log") or [])[-12:],
         "note": "Виртуальный счёт. Paper по фейду закрытия физиков. Заявка на биржу не уходит.",
@@ -393,6 +471,7 @@ def _loop() -> None:
         state = load_state()
         if state.get("enabled"):
             try:
+                _flush_notify()
                 step(get_client())
                 state = load_state()
                 state["last_error"] = None
@@ -431,6 +510,10 @@ def start_background() -> None:
         state["enabled"] = True
         save_state(state)
     _STOP.clear()
+    try:
+        _flush_notify()
+    except Exception:
+        pass
     _THREAD = threading.Thread(target=_loop, name="combo-trader", daemon=True)
     _THREAD.start()
 
