@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from threading import Lock
+from threading import RLock
 from typing import Any
 
 from app.paths import data_file
 
 STORE = data_file("paper.json")
-_LOCK = Lock()
+_LOCK = RLock()
 
 
 DEFAULT_CAPITAL = 100_000.0
@@ -25,20 +25,21 @@ def _empty() -> dict[str, Any]:
     }
 
 
-def reset_account(capital: float = DEFAULT_CAPITAL) -> dict[str, Any]:
+def reset_account(capital: float = DEFAULT_CAPITAL, store=None) -> dict[str, Any]:
     acc = _empty()
     acc["capital"] = float(capital)
     acc["peak_equity"] = float(capital)
-    save_account(acc)
+    save_account(acc, store=store)
     return acc
 
 
-def load_account() -> dict[str, Any]:
+def load_account(store=None) -> dict[str, Any]:
+    path = store or STORE
     with _LOCK:
-        if not STORE.exists():
+        if not path.exists():
             return _empty()
         try:
-            data = json.loads(STORE.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return _empty()
         data.setdefault("capital", DEFAULT_CAPITAL)
@@ -50,10 +51,55 @@ def load_account() -> dict[str, Any]:
         return data
 
 
-def save_account(acc: dict[str, Any]) -> None:
+def save_account(acc: dict[str, Any], store=None) -> None:
+    path = store or STORE
     with _LOCK:
-        STORE.parent.mkdir(parents=True, exist_ok=True)
-        STORE.write_text(json.dumps(acc, ensure_ascii=False, indent=2), encoding="utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(acc, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def update_account(mutator, store=None) -> dict[str, Any]:
+    """Load, mutate, and save one paper book under the same lock."""
+    with _LOCK:
+        acc = load_account(store=store)
+        acc = mutator(acc)
+        save_account(acc, store=store)
+        return acc
+
+
+def own_positions(marked_or_acc: dict[str, Any], ticker: str) -> list[dict[str, Any]]:
+    rows = marked_or_acc.get("positions") or []
+    if isinstance(rows, dict):
+        rows = list(rows.values())
+    out = []
+    for pos in rows:
+        secid = str(pos.get("secid") or "")
+        if str(pos.get("ticker") or "") == ticker or secid.startswith(ticker):
+            out.append(pos)
+    return out
+
+
+def quote_marks(client: Any, acc: dict[str, Any], base: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
+    marks = dict(base or {})
+    positions = acc.get("positions") or {}
+    missing = [secid for secid in positions if not (marks.get(secid) or {}).get("last")]
+    if missing and client is not None:
+        try:
+            rows = client.forts_quotes(missing)
+        except Exception:  # noqa: BLE001
+            rows = []
+        by = {str(row.get("SECID")): row for row in rows}
+        for secid in missing:
+            md = by.get(secid) or {}
+            pos = positions.get(secid) or {}
+            marks[secid] = {
+                "last": float(md.get("LAST") or 0) or None,
+                "bid": float(md.get("BID") or 0) or None,
+                "offer": float(md.get("OFFER") or 0) or None,
+                "stepprice": float(pos.get("stepprice") or 1) or 1.0,
+                "initial_margin": float(pos.get("initial_margin") or 0) or None,
+            }
+    return marks
 
 
 def go_used(acc: dict[str, Any], marks: dict[str, dict[str, Any]] | None = None) -> float:

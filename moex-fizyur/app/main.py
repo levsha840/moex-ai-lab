@@ -44,6 +44,9 @@ from app import crisis as crisis_audit
 from app.combo import EQUITY_DEFAULT
 from app.fiz_fade import build_plan, live_payload, signal_marks
 from app import combo_trader
+from app import btc_trader
+from app.btc_fade import build_plan as btc_build_plan
+from app.btc_fade import live_payload as btc_live_payload, signal_marks as btc_signal_marks
 from app import telegram_notify
 from app.patterns import backtest_playbook, live_pattern_hits
 from app.yur_follow import follow_large_player
@@ -100,11 +103,13 @@ app = FastAPI(title="MOEX · торговля ФИЗ/ЮР", version="1.3.9")
 @app.on_event("startup")
 def _start_combo_trader() -> None:
     combo_trader.start_background()
+    btc_trader.start_background()
 
 
 @app.on_event("shutdown")
 def _stop_combo_trader() -> None:
     combo_trader.stop_background()
+    btc_trader.stop_background()
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -221,7 +226,11 @@ def _spot_basis(client: MoexClient, ticker: str, last: float | None) -> float | 
 def _live_payload(client: MoexClient, ticker: str, tf: str) -> dict[str, Any]:
     timeframe = tf if tf in TIMEFRAMES else "5"
     minutes = int(TIMEFRAMES[timeframe]["minutes"])
-    secid = _cached(f"front:{ticker}", 60.0, lambda: client.front_contract(ticker))
+    secid = _cached(
+        f"front:{ticker}",
+        60.0,
+        lambda: btc_trader.tradable_contract(client) if ticker == "BT" else client.front_contract(ticker),
+    )
     snap = _cached(f"snap:{secid}", 1.2, lambda: client.contract_snapshot(secid))
     security = snap.get("security") or {}
     market = snap.get("marketdata") or {}
@@ -536,10 +545,10 @@ def futoi_live(ticker: str = "Si", tf: str = Query(default="5")) -> dict:
     timeframe = tf if tf in TIMEFRAMES else "5"
     minutes = int(TIMEFRAMES[timeframe]["minutes"])
     try:
-        sig = combo_trader.live_signal(client, ticker)
+        sig = btc_trader.live_signal(client) if ticker == "BT" else combo_trader.live_signal(client, ticker)
     except Exception as exc:  # noqa: BLE001
         # Return JSON 200 so Cloudflare does not replace 502 with an HTML error page.
-        sig = live_payload(build_plan([]))
+        sig = btc_live_payload(btc_build_plan([])) if ticker == "BT" else live_payload(build_plan([]))
         sig["ok"] = False
         sig["reason"] = str(exc)
     sig["ticker"] = ticker
@@ -672,10 +681,14 @@ def _paper_marks(client: MoexClient, acc: dict) -> dict[str, dict[str, Any]]:
     return marks
 
 
+def _paper_store(ticker: str | None):
+    return None
+
+
 @app.get("/api/paper")
-def paper_account() -> dict:
+def paper_account(ticker: str | None = Query(default=None)) -> dict:
     client = get_client()
-    acc = paper_book.load_account()
+    acc = paper_book.load_account(store=_paper_store(ticker))
     try:
         marks = _paper_marks(client, acc)
     except Exception:  # noqa: BLE001
@@ -688,7 +701,11 @@ def paper_order(body: PaperOrderIn) -> dict:
     client = get_client()
     ticker = body.ticker or "Si"
     try:
-        secid = body.secid or _cached(f"front:{ticker}", 60.0, lambda: client.front_contract(ticker))
+        secid = body.secid or _cached(
+            f"front:{ticker}",
+            60.0,
+            lambda: btc_trader.tradable_contract(client) if ticker == "BT" else client.front_contract(ticker),
+        )
         snap = client.contract_snapshot(secid)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, f"нет котировки: {exc}") from exc
@@ -709,28 +726,35 @@ def paper_order(body: PaperOrderIn) -> dict:
     fee = float(sec.get("BUYSELLFEE") or 0) * body.qty
     step = float(sec.get("STEPPRICE") or 1) or 1.0
     margin = float(sec.get("INITIALMARGIN") or 0)
-    acc0 = paper_book.load_account()
-    pos0 = (acc0.get("positions") or {}).get(secid) or {}
-    old_qty = int(pos0.get("qty") or 0)
-    signed = body.qty if side == "buy" else -body.qty
-    extra = max(abs(old_qty + signed) - abs(old_qty), 0) * margin
-    used = paper_book.go_used(acc0, {secid: {"initial_margin": margin}})
-    capital = float(acc0.get("capital") or paper_book.DEFAULT_CAPITAL)
-    if extra and used + extra > capital:
-        raise HTTPException(409, f"ГО {used + extra:.0f} ₽ больше капитала {capital:.0f} ₽")
-    acc = paper_book.apply_fill(
-        acc0,
-        secid=secid,
-        ticker=ticker,
-        side=side,
-        qty=body.qty,
-        price=px,
-        stepprice=step,
-        fee=fee,
-        initial_margin=margin,
-    )
-    paper_book.save_account(acc)
-    marked = paper_book.mark_account(acc, {secid: {"last": last or px, "bid": bid or None, "offer": offer or None, "stepprice": step, "initial_margin": float(sec.get("INITIALMARGIN") or 0) or None}})
+    store = _paper_store(ticker)
+
+    def mutate(acc0: dict) -> dict:
+        pos0 = (acc0.get("positions") or {}).get(secid) or {}
+        old_qty = int(pos0.get("qty") or 0)
+        signed = body.qty if side == "buy" else -body.qty
+        extra = max(abs(old_qty + signed) - abs(old_qty), 0) * margin
+        used = paper_book.go_used(acc0, {secid: {"initial_margin": margin}})
+        capital = float(acc0.get("capital") or paper_book.DEFAULT_CAPITAL)
+        if extra and used + extra > capital:
+            raise HTTPException(409, f"ГО {used + extra:.0f} ₽ больше капитала {capital:.0f} ₽")
+        return paper_book.apply_fill(
+            acc0,
+            secid=secid,
+            ticker=ticker,
+            side=side,
+            qty=body.qty,
+            price=px,
+            stepprice=step,
+            fee=fee,
+            initial_margin=margin,
+        )
+
+    acc = paper_book.update_account(mutate, store=store)
+    try:
+        marks = _paper_marks(client, acc)
+    except Exception:  # noqa: BLE001
+        marks = {secid: {"last": last or px, "bid": bid or None, "offer": offer or None, "stepprice": step, "initial_margin": float(sec.get("INITIALMARGIN") or 0) or None}}
+    marked = paper_book.mark_account(acc, marks)
     marked["fill"] = {"secid": secid, "side": side, "qty": body.qty, "price": px, "fee": round(fee, 2)}
     return marked
 
@@ -738,7 +762,7 @@ def paper_order(body: PaperOrderIn) -> dict:
 @app.post("/api/paper/close")
 def paper_close(ticker: str | None = Query(default=None), secid: str | None = Query(default=None)) -> dict:
     client = get_client()
-    acc = paper_book.load_account()
+    acc = paper_book.load_account(store=_paper_store(ticker))
     positions = dict(acc.get("positions") or {})
     targets = []
     for sid, pos in positions.items():
@@ -755,7 +779,7 @@ def paper_close(ticker: str | None = Query(default=None), secid: str | None = Qu
             continue
         side = "sell" if int(pos["qty"]) > 0 else "buy"
         paper_order(PaperOrderIn(ticker=str(pos.get("ticker") or ticker or "Si"), secid=sid, side=side, qty=qty))
-        acc = paper_book.load_account()
+        acc = paper_book.load_account(store=_paper_store(ticker))
     try:
         marks = _paper_marks(client, acc)
     except Exception:  # noqa: BLE001
@@ -805,6 +829,25 @@ def combo_reset_forward(
         return payload
 
 
+@app.get("/api/btc/status")
+def btc_status() -> dict:
+    return btc_trader.status_payload()
+
+
+@app.post("/api/btc/take")
+def btc_take() -> dict:
+    try:
+        return btc_trader.take_signal(get_client())
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/api/btc/enable")
+def btc_enable(enabled: bool = Query(default=True)) -> dict:
+    btc_trader.set_enabled(enabled)
+    return btc_trader.status_payload()
+
+
 @app.get("/api/instruments")
 def instruments() -> dict:
     client = get_client()
@@ -813,6 +856,7 @@ def instruments() -> dict:
     except Exception as exc:  # noqa: BLE001
         items = [
             {"ticker": "Si", "name": "USD/RUB", "label": "USD/RUB (Si)", "secid": "SiU6"},
+            {"ticker": "BT", "name": "Bitcoin", "label": "Bitcoin (BT)", "secid": "BTF7"},
             {"ticker": "Eu", "name": "EUR/RUB", "label": "EUR/RUB (Eu)", "secid": "EuU6"},
             {"ticker": "CNY", "name": "CNY/RUB", "label": "CNY/RUB (CNY)", "secid": "CRU6"},
             {"ticker": "BR", "name": "Brent", "label": "Brent (BR)", "secid": "BRV6"},
@@ -821,6 +865,14 @@ def instruments() -> dict:
             {"ticker": "RI", "name": "RTS Index", "label": "RTS Index (RI)", "secid": "RIU6"},
         ]
         return {"instruments": items, "count": len(items), "error": str(exc)}
+    for item in items:
+        if item.get("ticker") == "BT":
+            try:
+                item["secid"] = btc_trader.tradable_contract(client)
+            except Exception:  # noqa: BLE001
+                pass
+            item["name"] = "Bitcoin"
+            item["label"] = "Bitcoin (BT)"
     return {"instruments": items, "count": len(items)}
 
 
@@ -943,12 +995,12 @@ def terminal(
     rolls: list[dict[str, str]] = []
 
     try:
-        secid = client.front_contract(ticker)
+        secid = btc_trader.tradable_contract(client) if ticker == "BT" else client.front_contract(ticker)
         bars, from_date, chart_till, rolls = _fetch_bars(
             client, ticker, secid, till_date, timeframe, history_days
         )
 
-        daily = summarize_daily(client.daily_open_positions(asset=ticker))
+        daily = summarize_daily(client.daily_open_positions(asset="BTC" if ticker == "BT" else ticker))
         futoi_rows: list = []
         futoi_error: str | None = None
         futoi_from = from_date
@@ -1172,7 +1224,7 @@ def terminal(
         "futoi_snapshot": futoi_snapshot,
         "signal_marks": [
             {**row, "time": _to_ts(str(row.get("time") or ""))}
-            for row in signal_marks(snaps)
+            for row in (btc_signal_marks(snaps) if ticker == "BT" else signal_marks(snaps))
             if _to_ts(str(row.get("time") or ""))
         ],
         "stats": {
@@ -1228,7 +1280,7 @@ def terminal(
 @app.get("/api/signal/{ticker}")
 def signal(ticker: str = "Si") -> dict:
     client = get_client()
-    daily = summarize_daily(client.daily_open_positions(asset=ticker))
+    daily = summarize_daily(client.daily_open_positions(asset="BTC" if ticker == "BT" else ticker))
     futoi_part = None
     futoi_error = None
     try:

@@ -685,6 +685,7 @@ class MoexClient:
         "DX": "DAX",
         "HS": "HANG SENG",
         "IB": "IBIT/BTC",
+        "BT": "Bitcoin",
     }
 
     def list_futoi_instruments(self) -> list[dict[str, str]]:
