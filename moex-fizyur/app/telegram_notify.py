@@ -131,12 +131,18 @@ def send(text: str) -> bool:
     return bool(response.is_success and isinstance(payload, dict) and payload.get("ok"))
 
 
+def _px(price: float) -> str:
+    if abs(price) >= 1000:
+        return f"{price:.0f}"
+    return f"{price:.2f}"
+
+
 def entry_text(plan: dict[str, Any], *, lots: int, price: float, secid: str, label: str = "Si") -> str:
     side = "лонг" if plan.get("action") == "long" else "шорт"
     stamp = plan.get("systime") or plan.get("snapshot_time") or ""
     lines = [
         f"{label} · вход {side}",
-        f"{secid}, {lots} конт. по {price:.0f}",
+        f"{secid}, {lots} конт. по {_px(price)}",
         str(plan.get("reason") or "сигнал фейда"),
     ]
     if stamp:

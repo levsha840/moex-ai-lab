@@ -45,8 +45,11 @@ from app.combo import EQUITY_DEFAULT
 from app.fiz_fade import build_plan, live_payload, signal_marks
 from app import combo_trader
 from app import btc_trader
+from app import sv_trader
 from app.btc_fade import build_plan as btc_build_plan
 from app.btc_fade import live_payload as btc_live_payload, signal_marks as btc_signal_marks
+from app.sv_fade import build_plan as sv_build_plan
+from app.sv_fade import live_payload as sv_live_payload, signal_marks as sv_signal_marks
 from app import telegram_notify
 from app.patterns import backtest_playbook, live_pattern_hits
 from app.yur_follow import follow_large_player
@@ -104,12 +107,39 @@ app = FastAPI(title="MOEX · торговля ФИЗ/ЮР", version="1.3.9")
 def _start_combo_trader() -> None:
     combo_trader.start_background()
     btc_trader.start_background()
+    sv_trader.start_background()
 
 
 @app.on_event("shutdown")
 def _stop_combo_trader() -> None:
     combo_trader.stop_background()
     btc_trader.stop_background()
+    sv_trader.stop_background()
+
+
+def _oi_asset(ticker: str) -> str:
+    if ticker == "BT":
+        return "BTC"
+    if ticker == "SV":
+        return "SILV"
+    return ticker
+
+
+def _tradable_secid(client: MoexClient, ticker: str) -> str:
+    if ticker == "BT":
+        return btc_trader.tradable_contract(client)
+    if ticker == "SV":
+        return sv_trader.tradable_contract(client)
+    return client.front_contract(ticker)
+
+
+def _paper_step(ticker: str, sec: dict[str, Any]) -> float:
+    step = float(sec.get("STEPPRICE") or 1) or 1.0
+    if ticker == "SV":
+        return sv_trader.ruble_step(step, float(sec.get("MINSTEP") or 0))
+    return step
+
+
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -229,7 +259,7 @@ def _live_payload(client: MoexClient, ticker: str, tf: str) -> dict[str, Any]:
     secid = _cached(
         f"front:{ticker}",
         60.0,
-        lambda: btc_trader.tradable_contract(client) if ticker == "BT" else client.front_contract(ticker),
+        lambda: _tradable_secid(client, ticker),
     )
     snap = _cached(f"snap:{secid}", 1.2, lambda: client.contract_snapshot(secid))
     security = snap.get("security") or {}
@@ -545,10 +575,20 @@ def futoi_live(ticker: str = "Si", tf: str = Query(default="5")) -> dict:
     timeframe = tf if tf in TIMEFRAMES else "5"
     minutes = int(TIMEFRAMES[timeframe]["minutes"])
     try:
-        sig = btc_trader.live_signal(client) if ticker == "BT" else combo_trader.live_signal(client, ticker)
+        if ticker == "BT":
+            sig = btc_trader.live_signal(client)
+        elif ticker == "SV":
+            sig = sv_trader.live_signal(client)
+        else:
+            sig = combo_trader.live_signal(client, ticker)
     except Exception as exc:  # noqa: BLE001
         # Return JSON 200 so Cloudflare does not replace 502 with an HTML error page.
-        sig = btc_live_payload(btc_build_plan([])) if ticker == "BT" else live_payload(build_plan([]))
+        if ticker == "BT":
+            sig = btc_live_payload(btc_build_plan([]))
+        elif ticker == "SV":
+            sig = sv_live_payload(sv_build_plan([]))
+        else:
+            sig = live_payload(build_plan([]))
         sig["ok"] = False
         sig["reason"] = str(exc)
     sig["ticker"] = ticker
@@ -704,7 +744,7 @@ def paper_order(body: PaperOrderIn) -> dict:
         secid = body.secid or _cached(
             f"front:{ticker}",
             60.0,
-            lambda: btc_trader.tradable_contract(client) if ticker == "BT" else client.front_contract(ticker),
+            lambda: _tradable_secid(client, ticker),
         )
         snap = client.contract_snapshot(secid)
     except Exception as exc:  # noqa: BLE001
@@ -724,7 +764,7 @@ def paper_order(body: PaperOrderIn) -> dict:
     if not px:
         raise HTTPException(409, "нет bid/ask — сессия закрыта или нет сделки")
     fee = float(sec.get("BUYSELLFEE") or 0) * body.qty
-    step = float(sec.get("STEPPRICE") or 1) or 1.0
+    step = _paper_step(ticker, sec)
     margin = float(sec.get("INITIALMARGIN") or 0)
     store = _paper_store(ticker)
 
@@ -848,6 +888,25 @@ def btc_enable(enabled: bool = Query(default=True)) -> dict:
     return btc_trader.status_payload()
 
 
+@app.get("/api/sv/status")
+def sv_status() -> dict:
+    return sv_trader.status_payload()
+
+
+@app.post("/api/sv/take")
+def sv_take() -> dict:
+    try:
+        return sv_trader.take_signal(get_client())
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/api/sv/enable")
+def sv_enable(enabled: bool = Query(default=True)) -> dict:
+    sv_trader.set_enabled(enabled)
+    return sv_trader.status_payload()
+
+
 @app.get("/api/instruments")
 def instruments() -> dict:
     client = get_client()
@@ -860,6 +919,7 @@ def instruments() -> dict:
             {"ticker": "Eu", "name": "EUR/RUB", "label": "EUR/RUB (Eu)", "secid": "EuU6"},
             {"ticker": "CNY", "name": "CNY/RUB", "label": "CNY/RUB (CNY)", "secid": "CRU6"},
             {"ticker": "BR", "name": "Brent", "label": "Brent (BR)", "secid": "BRV6"},
+            {"ticker": "SV", "name": "Silver", "label": "Silver (SV)", "secid": "SVH7"},
             {"ticker": "GD", "name": "Gold", "label": "Gold (GD)", "secid": "GDU6"},
             {"ticker": "MX", "name": "MOEX Index", "label": "MOEX Index (MX)", "secid": "MXU6"},
             {"ticker": "RI", "name": "RTS Index", "label": "RTS Index (RI)", "secid": "RIU6"},
@@ -873,6 +933,20 @@ def instruments() -> dict:
                 pass
             item["name"] = "Bitcoin"
             item["label"] = "Bitcoin (BT)"
+        if item.get("ticker") == "SV":
+            try:
+                item["secid"] = sv_trader.tradable_contract(client)
+            except Exception:  # noqa: BLE001
+                pass
+            item["name"] = "Silver"
+            item["label"] = "Silver (SV)"
+    if not any(item.get("ticker") == "SV" for item in items):
+        secid = "SVH7"
+        try:
+            secid = sv_trader.tradable_contract(client)
+        except Exception:  # noqa: BLE001
+            pass
+        items.append({"ticker": "SV", "name": "Silver", "label": "Silver (SV)", "secid": secid})
     return {"instruments": items, "count": len(items)}
 
 
@@ -995,12 +1069,12 @@ def terminal(
     rolls: list[dict[str, str]] = []
 
     try:
-        secid = btc_trader.tradable_contract(client) if ticker == "BT" else client.front_contract(ticker)
+        secid = _tradable_secid(client, ticker)
         bars, from_date, chart_till, rolls = _fetch_bars(
             client, ticker, secid, till_date, timeframe, history_days
         )
 
-        daily = summarize_daily(client.daily_open_positions(asset="BTC" if ticker == "BT" else ticker))
+        daily = summarize_daily(client.daily_open_positions(asset=_oi_asset(ticker)))
         futoi_rows: list = []
         futoi_error: str | None = None
         futoi_from = from_date
@@ -1169,11 +1243,24 @@ def terminal(
             equity = float(paper_marked.get("equity") or EQUITY_DEFAULT)
         except Exception:  # noqa: BLE001
             equity = EQUITY_DEFAULT
-        fade_plan = (combo_trader.load_state().get("plan") or None)
-        if not fade_plan:
-            fade_plan = build_plan([], equity=equity, go=float(go or 0))
-        playbook["combo"] = fade_plan
-        playbook["combo_trader"] = combo_trader.status_payload(plan=fade_plan)
+        if ticker == "BT":
+            fade_plan = btc_trader.load_state().get("plan") or None
+            if not fade_plan:
+                fade_plan = btc_build_plan([], equity=equity, go=float(go or 0))
+            playbook["combo"] = fade_plan
+            playbook["combo_trader"] = btc_trader.status_payload(plan=fade_plan)
+        elif ticker == "SV":
+            fade_plan = sv_trader.load_state().get("plan") or None
+            if not fade_plan:
+                fade_plan = sv_build_plan([], equity=equity, go=float(go or 0))
+            playbook["combo"] = fade_plan
+            playbook["combo_trader"] = sv_trader.status_payload(plan=fade_plan)
+        else:
+            fade_plan = (combo_trader.load_state().get("plan") or None)
+            if not fade_plan:
+                fade_plan = build_plan([], equity=equity, go=float(go or 0))
+            playbook["combo"] = fade_plan
+            playbook["combo_trader"] = combo_trader.status_payload(plan=fade_plan)
     except Exception as exc:  # noqa: BLE001
         playbook = {"patterns": [], "working": [], "best": None, "error": str(exc)}
 
@@ -1224,7 +1311,13 @@ def terminal(
         "futoi_snapshot": futoi_snapshot,
         "signal_marks": [
             {**row, "time": _to_ts(str(row.get("time") or ""))}
-            for row in (btc_signal_marks(snaps) if ticker == "BT" else signal_marks(snaps))
+            for row in (
+                btc_signal_marks(snaps)
+                if ticker == "BT"
+                else sv_signal_marks(snaps)
+                if ticker == "SV"
+                else signal_marks(snaps)
+            )
             if _to_ts(str(row.get("time") or ""))
         ],
         "stats": {
@@ -1280,7 +1373,7 @@ def terminal(
 @app.get("/api/signal/{ticker}")
 def signal(ticker: str = "Si") -> dict:
     client = get_client()
-    daily = summarize_daily(client.daily_open_positions(asset="BTC" if ticker == "BT" else ticker))
+    daily = summarize_daily(client.daily_open_positions(asset=_oi_asset(ticker)))
     futoi_part = None
     futoi_error = None
     try:
