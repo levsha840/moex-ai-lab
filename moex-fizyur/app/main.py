@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, Form, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -33,6 +33,7 @@ from app.options import (
     ConstructionIn,
     as_vol,
     asset_code_for,
+    iss_option_asset,
     chain_rows,
     construction_payload,
     option_mid,
@@ -137,6 +138,10 @@ def _oi_asset(ticker: str) -> str:
         return "BTC"
     if ticker == "SV":
         return "SILV"
+    if ticker == "RI":
+        return "RTS"
+    if ticker == "SR":
+        return "SBRF"
     return ticker
 
 
@@ -565,6 +570,11 @@ def telegram_setup_save(code: str = Form(""), token: str = Form("")) -> str:
     return _telegram_setup_html("<p class='ok'>Готово. Проверочное сообщение уже в Telegram.</p>")
 
 
+@app.get("/favicon.ico")
+def favicon() -> Response:
+    return Response(status_code=204)
+
+
 @app.get("/")
 def index() -> FileResponse:
     p = STATIC_DIR / "index.html"
@@ -653,6 +663,95 @@ def futoi_live(ticker: str = "Si", tf: str = Query(default="5")) -> dict:
     return sig
 
 
+def _options_for_ticker(ticker: str) -> dict[str, Any]:
+    asset = iss_option_asset(ticker)
+    if not asset:
+        return {
+            "date": None,
+            "asset": None,
+            "calls": None,
+            "puts": None,
+            "read": f"нет опционов на {ticker}",
+        }
+    try:
+        payload = _cached(
+            f"crisis:opt:latest:{asset}",
+            90.0,
+            lambda asset=asset: crisis_audit.options_fiz_yur(asset=asset),
+        )
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc), "asset": asset, "calls": None, "puts": None, "read": "опционы временно недоступны"}
+    if isinstance(payload, dict):
+        return {**payload, "asset": asset}
+    return {"asset": asset, "calls": None, "puts": None, "read": "неполные данные"}
+
+
+def _instrument_desk(ticker: str) -> dict[str, Any]:
+    """Desk strip for one traded future: its front quote, FUTOI context and its own options."""
+    errors: list[str] = []
+    secid = None
+    front: dict[str, Any] = {}
+    try:
+        secid = _cached(f"front:{ticker}", 60.0, lambda: _tradable_secid(get_client(), ticker))
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"front: {exc}")
+        secid = TRADED_FALLBACK_SECID.get(ticker)
+    if secid:
+        try:
+            front = crisis_audit._forts_quote(secid)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"quote: {exc}")
+            front = {"secid": secid}
+    last = None
+    try:
+        last = float(front.get("last") or front.get("settle") or 0) or None
+    except (TypeError, ValueError):
+        last = None
+
+    opt = _options_for_ticker(ticker)
+    try:
+        from app.yur_follow import enrich_options_payload
+
+        opt = enrich_options_payload(opt) or opt
+    except Exception:  # noqa: BLE001
+        pass
+
+    asset = iss_option_asset(ticker)
+    board = None
+    if asset:
+        try:
+            board = _cached(
+                f"desk:board:{asset}:{int(last or 0)}",
+                60.0,
+                lambda asset=asset, last=last: crisis_audit.options_board_summary(asset=asset, spot=last),
+            )
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"board: {exc}")
+    near = (board or {}).get("near_expiry") if board else None
+    totals = (board or {}).get("totals") if board else None
+    direction = (board or {}).get("direction") if board else (None if asset else f"нет опционов на {ticker}")
+    return {
+        "ticker": ticker,
+        "asof": msk_now().strftime("%Y-%m-%d %H:%M:%S"),
+        "verdict": None,
+        "spot": None,
+        "front": front or {"secid": secid},
+        "positions": {},
+        "window5d": {},
+        "alerts": [],
+        "checklist": [],
+        "options_fiz_yur": opt,
+        "pcr_oi": (totals or {}).get("pcr_oi"),
+        "pcr_vol": (totals or {}).get("pcr_vol"),
+        "direction": direction,
+        "put_wall": (near or {}).get("put_wall") if near else None,
+        "call_wall": (near or {}).get("call_wall") if near else None,
+        "near_exp": (near or {}).get("exp") if near else None,
+        "errors": errors,
+        "partial": bool(errors),
+    }
+
+
 @app.get("/api/yur/follow/{ticker}")
 def yur_follow_api(ticker: str = "Si") -> dict:
     """Follow large player: live FUTOI + options FIZ/YUR openpositions."""
@@ -668,15 +767,11 @@ def yur_follow_api(ticker: str = "Si") -> dict:
     last_px = None
     secid = None
     try:
-        secid = _cached(f"front:{ticker}", 60.0, lambda: client.front_contract(ticker))
+        secid = _cached(f"front:{ticker}", 60.0, lambda: _tradable_secid(client, ticker))
         last_px = client.futures_last(secid)
     except Exception:  # noqa: BLE001
         last_px = None
-    opt = None
-    try:
-        opt = _cached(f"crisis:opt:latest:{ticker}", 90.0, lambda: crisis_audit.options_fiz_yur())
-    except Exception as exc:  # noqa: BLE001
-        opt = {"error": str(exc)}
+    opt = _options_for_ticker(ticker)
     out = follow_large_player(snaps, options=opt if isinstance(opt, dict) else None, last_price=last_px, ticker=ticker)
     out["secid"] = secid
     out["auth"] = {"ok": auth_ok, "message": auth_msg, "has_credentials": client.has_credentials}
@@ -1844,16 +1939,21 @@ def crisis_core(days: int = Query(default=18, ge=5, le=60)) -> dict:
 
 @app.get("/api/desk")
 def analysis_desk(ticker: str = Query(default="Si")) -> dict:
-    """One-screen analysis strip: crisis desk + live YUR follow (ALGOPACK)."""
+    """One-screen analysis strip for the selected future, plus live YUR follow."""
+    name = (ticker or "Si").strip() or "Si"
     try:
-        desk = _cached("crisis:desk", 75.0, crisis_audit.build_desk)
+        if name == "Si":
+            desk = {**_cached("crisis:desk", 75.0, crisis_audit.build_desk), "ticker": "Si"}
+        else:
+            desk = _cached(f"desk:instrument:{name}", 75.0, lambda name=name: _instrument_desk(name))
+            desk = {**desk, "ticker": name}
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(502, f"desk failed: {exc}") from exc
     try:
-        follow = yur_follow_api(ticker)
+        follow = yur_follow_api(name)
         desk = {**desk, "yur_follow": follow}
     except Exception as exc:  # noqa: BLE001
-        desk = {**desk, "yur_follow": {"ok": False, "reason": str(exc), "direction": "wait"}}
+        desk = {**desk, "yur_follow": {"ok": False, "reason": str(exc), "direction": "wait", "ticker": name}}
     return desk
 
 

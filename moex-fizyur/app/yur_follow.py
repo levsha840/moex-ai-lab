@@ -25,7 +25,7 @@ def _opt_bias(calls: dict[str, Any] | None, puts: dict[str, Any] | None) -> dict
     f_call = _i(calls.get("fiz_net"))
     marks: list[str] = []
     score = 0
-    # YUR long puts / short calls = pressure or hedge for lower Si
+    # YUR long puts / short calls = pressure or hedge for a lower underlying
     if y_put > 0:
         score -= 2
         marks.append(f"ЮР нетто-лонг путов {y_put:+,}")
@@ -176,28 +176,28 @@ def follow_large_player(
         direction = fut_side
         agree = True
         conf = "high"
-        title = f"с юрлицами · {('шорт' if direction == 'short' else 'лонг')} Si"
+        title = f"с юрлицами · {('шорт' if direction == 'short' else 'лонг')} {ticker}"
         reason = "фьючерс и опционы ЮР согласованы"
         can_enter = True
     elif fut_side in ("long", "short") and opt_side == "wait":
         direction = fut_side
         agree = False
         conf = "medium"
-        title = f"с юрлицами по фьючерсу · {('шорт' if direction == 'short' else 'лонг')}"
+        title = f"с юрлицами по фьючерсу · {('шорт' if direction == 'short' else 'лонг')} {ticker}"
         reason = "опционная книга нейтральна — ждать подтверждения"
         can_enter = False
     elif fut_side == "wait" and opt_side in ("long", "short"):
         direction = opt_side
         agree = False
         conf = "low"
-        title = f"опционы ЮР · {('шорт' if direction == 'short' else 'лонг')}, фьючерс нейтрален"
+        title = f"опционы ЮР · {('шорт' if direction == 'short' else 'лонг')} {ticker}, фьючерс нейтрален"
         reason = "фьючерсный нетто слабый — не входить только по опционам"
         can_enter = False
     elif fut_side in ("long", "short") and opt_side in ("long", "short") and fut_side != opt_side:
         direction = "wait"
         agree = False
         conf = "conflict"
-        title = "ЮР: фьючерс и опционы в разные стороны"
+        title = f"ЮР {ticker}: фьючерс и опционы в разные стороны"
         reason = f"фьючерс {fut_side}, опционы {opt_side} — не входить"
         can_enter = False
         marks.append("расхождение книги фьючерса и опционов")
@@ -205,7 +205,7 @@ def follow_large_player(
         direction = "wait"
         agree = False
         conf = "none"
-        title = "нет явной стороны юрлиц"
+        title = f"нет явной стороны юрлиц · {ticker}"
         reason = "ждать поток ЮР"
         can_enter = False
 
