@@ -46,10 +46,13 @@ from app.fiz_fade import build_plan, live_payload, signal_marks
 from app import combo_trader
 from app import btc_trader
 from app import sv_trader
+from app import br_trader
 from app.btc_fade import build_plan as btc_build_plan
 from app.btc_fade import live_payload as btc_live_payload, signal_marks as btc_signal_marks
 from app.sv_fade import build_plan as sv_build_plan
 from app.sv_fade import live_payload as sv_live_payload, signal_marks as sv_signal_marks
+from app.br_fade import build_plan as br_build_plan
+from app.br_fade import live_payload as br_live_payload, signal_marks as br_signal_marks
 from app import telegram_notify
 from app.patterns import backtest_playbook, live_pattern_hits
 from app.yur_follow import follow_large_player
@@ -108,6 +111,7 @@ def _start_combo_trader() -> None:
     combo_trader.start_background()
     btc_trader.start_background()
     sv_trader.start_background()
+    br_trader.start_background()
 
 
 @app.on_event("shutdown")
@@ -115,6 +119,7 @@ def _stop_combo_trader() -> None:
     combo_trader.stop_background()
     btc_trader.stop_background()
     sv_trader.stop_background()
+    br_trader.stop_background()
 
 
 def _oi_asset(ticker: str) -> str:
@@ -130,6 +135,8 @@ def _tradable_secid(client: MoexClient, ticker: str) -> str:
         return btc_trader.tradable_contract(client)
     if ticker == "SV":
         return sv_trader.tradable_contract(client)
+    if ticker == "BR":
+        return br_trader.tradable_contract(client)
     return client.front_contract(ticker)
 
 
@@ -137,6 +144,8 @@ def _paper_step(ticker: str, sec: dict[str, Any]) -> float:
     step = float(sec.get("STEPPRICE") or 1) or 1.0
     if ticker == "SV":
         return sv_trader.ruble_step(step, float(sec.get("MINSTEP") or 0))
+    if ticker == "BR":
+        return br_trader.ruble_step(step, float(sec.get("MINSTEP") or 0))
     return step
 
 
@@ -579,6 +588,8 @@ def futoi_live(ticker: str = "Si", tf: str = Query(default="5")) -> dict:
             sig = btc_trader.live_signal(client)
         elif ticker == "SV":
             sig = sv_trader.live_signal(client)
+        elif ticker == "BR":
+            sig = br_trader.live_signal(client)
         else:
             sig = combo_trader.live_signal(client, ticker)
     except Exception as exc:  # noqa: BLE001
@@ -587,6 +598,8 @@ def futoi_live(ticker: str = "Si", tf: str = Query(default="5")) -> dict:
             sig = btc_live_payload(btc_build_plan([]))
         elif ticker == "SV":
             sig = sv_live_payload(sv_build_plan([]))
+        elif ticker == "BR":
+            sig = br_live_payload(br_build_plan([]))
         else:
             sig = live_payload(build_plan([]))
         sig["ok"] = False
@@ -907,6 +920,25 @@ def sv_enable(enabled: bool = Query(default=True)) -> dict:
     return sv_trader.status_payload()
 
 
+@app.get("/api/br/status")
+def br_status() -> dict:
+    return br_trader.status_payload()
+
+
+@app.post("/api/br/take")
+def br_take() -> dict:
+    try:
+        return br_trader.take_signal(get_client())
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/api/br/enable")
+def br_enable(enabled: bool = Query(default=True)) -> dict:
+    br_trader.set_enabled(enabled)
+    return br_trader.status_payload()
+
+
 @app.get("/api/instruments")
 def instruments() -> dict:
     client = get_client()
@@ -918,7 +950,7 @@ def instruments() -> dict:
             {"ticker": "BT", "name": "Bitcoin", "label": "Bitcoin (BT)", "secid": "BTF7"},
             {"ticker": "Eu", "name": "EUR/RUB", "label": "EUR/RUB (Eu)", "secid": "EuU6"},
             {"ticker": "CNY", "name": "CNY/RUB", "label": "CNY/RUB (CNY)", "secid": "CRU6"},
-            {"ticker": "BR", "name": "Brent", "label": "Brent (BR)", "secid": "BRV6"},
+            {"ticker": "BR", "name": "Brent", "label": "Brent (BR)", "secid": "BRF7"},
             {"ticker": "SV", "name": "Silver", "label": "Silver (SV)", "secid": "SVH7"},
             {"ticker": "GD", "name": "Gold", "label": "Gold (GD)", "secid": "GDU6"},
             {"ticker": "MX", "name": "MOEX Index", "label": "MOEX Index (MX)", "secid": "MXU6"},
@@ -940,6 +972,13 @@ def instruments() -> dict:
                 pass
             item["name"] = "Silver"
             item["label"] = "Silver (SV)"
+        if item.get("ticker") == "BR":
+            try:
+                item["secid"] = br_trader.tradable_contract(client)
+            except Exception:  # noqa: BLE001
+                pass
+            item["name"] = "Brent"
+            item["label"] = "Brent (BR)"
     if not any(item.get("ticker") == "SV" for item in items):
         secid = "SVH7"
         try:
@@ -947,6 +986,13 @@ def instruments() -> dict:
         except Exception:  # noqa: BLE001
             pass
         items.append({"ticker": "SV", "name": "Silver", "label": "Silver (SV)", "secid": secid})
+    if not any(item.get("ticker") == "BR" for item in items):
+        secid = "BRF7"
+        try:
+            secid = br_trader.tradable_contract(client)
+        except Exception:  # noqa: BLE001
+            pass
+        items.append({"ticker": "BR", "name": "Brent", "label": "Brent (BR)", "secid": secid})
     return {"instruments": items, "count": len(items)}
 
 
@@ -1255,6 +1301,12 @@ def terminal(
                 fade_plan = sv_build_plan([], equity=equity, go=float(go or 0))
             playbook["combo"] = fade_plan
             playbook["combo_trader"] = sv_trader.status_payload(plan=fade_plan)
+        elif ticker == "BR":
+            fade_plan = br_trader.load_state().get("plan") or None
+            if not fade_plan:
+                fade_plan = br_build_plan([], equity=equity, go=float(go or 0))
+            playbook["combo"] = fade_plan
+            playbook["combo_trader"] = br_trader.status_payload(plan=fade_plan)
         else:
             fade_plan = (combo_trader.load_state().get("plan") or None)
             if not fade_plan:
@@ -1316,6 +1368,8 @@ def terminal(
                 if ticker == "BT"
                 else sv_signal_marks(snaps)
                 if ticker == "SV"
+                else br_signal_marks(snaps)
+                if ticker == "BR"
                 else signal_marks(snaps)
             )
             if _to_ts(str(row.get("time") or ""))

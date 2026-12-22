@@ -801,6 +801,7 @@
       $("symName").textContent = state.name;
       const btc = state.ticker === "BT";
       const silver = state.ticker === "SV";
+      const brent = state.ticker === "BR";
       if ($("exitLegend")) $("exitLegend").innerHTML = btc
         ? `<i class="dotf" style="background:#94a3b8;color:#fff;border-radius:2px">□</i> выход · 12 срезов, около 60 минут`
         : `<i class="dotf" style="background:#94a3b8;color:#fff;border-radius:2px">□</i> выход · юрики закрыли 8 000`;
@@ -808,7 +809,9 @@
         ? "Живой ФУТОИ BT: закрытие физиков за 60 минут выше 95-го процентиля прошлых дней. Выход через 60 минут."
         : silver
           ? "Живой ФУТОИ SV: закрытие физиков от 8 000 за 60 минут, окно не длиннее 75 минут. Выход — юрики закрыли 8 000."
-          : "Живой ФУТОИ: закрытие физиков за 60 минут и закрытие юриков для выхода.";
+          : brent
+            ? "Живой ФУТОИ BR: закрытие физиков от 2 802 за 30 минут, окно не длиннее 40 минут. Закрыли лонг — лонг. Закрыли шорт — шорт. Выход — юрики закрыли 8 000."
+            : "Живой ФУТОИ: закрытие физиков за 60 минут и закрытие юриков для выхода.";
     }
     function openOptWin() {
       state.view = "options";
@@ -1051,16 +1054,20 @@
       const lots = open ? Number(open.lots || 0) : Number(p.planned_lots || 0);
       const btc = state.ticker === "BT";
       const silver = state.ticker === "SV";
+      const brent = state.ticker === "BR";
       const entryRule = p.entry_rule || (btc
         ? "Вход: физики за 60 минут закрыли не меньше 95-го процентиля прошлых дней. Закрыли лонг — шорт. Закрыли шорт — лонг."
         : silver
           ? "Вход: физики за 60 минут закрыли от 8 000, окно не длиннее 75 минут. Закрыли лонг — шорт. Закрыли шорт — лонг."
-          : "Вход: физики за 60 минут закрыли от 8 000. Закрыли лонг — шорт. Закрыли шорт — лонг.");
+          : brent
+            ? "Вход: физики за 30 минут закрыли от 2 802, окно не длиннее 40 минут. Закрыли лонг — лонг. Закрыли шорт — шорт."
+            : "Вход: физики за 60 минут закрыли от 8 000. Закрыли лонг — шорт. Закрыли шорт — лонг.");
       const exitRule = p.exit_rule || (btc
         ? "Выход через 12 срезов ФУТОИ, около 60 минут, либо на смене контракта."
         : "Выход: юрики закрыли от 8 000 той стороны, которую закрыли физики. Иначе выход на смене контракта.");
+      const flowWindow = brent ? "30 минут" : "60 минут";
       const flow = (p.fiz_long_close != null)
-        ? ` Сейчас закрытие физиков за 60 минут: лонг ${fmt(p.fiz_long_close)}, шорт ${fmt(p.fiz_short_close)}.`
+        ? ` Сейчас закрытие физиков за ${flowWindow}: лонг ${fmt(p.fiz_long_close)}, шорт ${fmt(p.fiz_short_close)}.`
         : "";
       const yur = (p.d_yur_long != null)
         ? ` Юрики на последнем срезе: лонг ${fmt(p.d_yur_long)}, шорт ${fmt(p.d_yur_short)}.`
@@ -1769,7 +1776,7 @@
       renderDecision();
     }
     async function refreshPaper() {
-      const statusUrl = state.ticker === "BT" ? "/api/btc/status" : state.ticker === "SV" ? "/api/sv/status" : "/api/combo/status";
+      const statusUrl = state.ticker === "BT" ? "/api/btc/status" : state.ticker === "SV" ? "/api/sv/status" : state.ticker === "BR" ? "/api/br/status" : "/api/combo/status";
       const [paperRes, comboRes] = await Promise.all([
         fetch("/api/paper"),
         fetch(statusUrl).catch(() => null),
@@ -1863,7 +1870,7 @@
     async function takeSignal() {
       const sig = state.signal;
       if (!sig?.can_take) throw new Error(sig?.reason || "сигнал нельзя взять");
-      const takeUrl = state.ticker === "BT" ? "/api/btc/take" : state.ticker === "SV" ? "/api/sv/take" : "/api/combo/take";
+      const takeUrl = state.ticker === "BT" ? "/api/btc/take" : state.ticker === "SV" ? "/api/sv/take" : state.ticker === "BR" ? "/api/br/take" : "/api/combo/take";
       const res = await fetch(takeUrl, { method: "POST" });
       const data = await res.json();
       if (!res.ok) throw new Error(apiErr(data, res.statusText));
