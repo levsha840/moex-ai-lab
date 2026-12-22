@@ -803,11 +803,14 @@
       const silver = state.ticker === "SV";
       const brent = state.ticker === "BR";
       const rts = state.ticker === "RI";
+      const sber = state.ticker === "SR";
       if ($("exitLegend")) $("exitLegend").innerHTML = btc
         ? `<i class="dotf" style="background:#94a3b8;color:#fff;border-radius:2px">□</i> выход · 12 срезов, около 60 минут`
         : rts
           ? `<i class="dotf" style="background:#94a3b8;color:#fff;border-radius:2px">□</i> выход · юрики за 30 минут закрыли 349`
-          : `<i class="dotf" style="background:#94a3b8;color:#fff;border-radius:2px">□</i> выход · юрики закрыли 8 000`;
+          : sber
+            ? `<i class="dotf" style="background:#94a3b8;color:#fff;border-radius:2px">□</i> выход · физики за 30 минут закрыли 2 956`
+            : `<i class="dotf" style="background:#94a3b8;color:#fff;border-radius:2px">□</i> выход · юрики закрыли 8 000`;
       if ($("signalNote")) $("signalNote").textContent = btc
         ? "Живой ФУТОИ BT: закрытие физиков за 60 минут выше 95-го процентиля прошлых дней. Выход через 60 минут."
         : silver
@@ -816,7 +819,9 @@
             ? "Живой ФУТОИ BR: закрытие физиков от 2 802 за 30 минут, окно не длиннее 40 минут. Закрыли лонг — лонг. Закрыли шорт — шорт. Выход — юрики закрыли 8 000."
             : rts
               ? "Живой ФУТОИ RI: закрытие физиков от 910 за 30 минут, окно не длиннее 40 минут. Закрыли лонг — шорт. Закрыли шорт — лонг. Выход — юрики за 30 минут закрыли 349."
-              : "Живой ФУТОИ: закрытие физиков за 60 минут и закрытие юриков для выхода.";
+              : sber
+                ? "Живой ФУТОИ SR: закрытие физиков от 2 956 за 30 минут, окно не длиннее 40 минут. Закрыли лонг — шорт. Закрыли шорт — лонг. Выход — физики за 30 минут закрыли 2 956 против позиции."
+                : "Живой ФУТОИ: закрытие физиков за 60 минут и закрытие юриков для выхода.";
     }
     function openOptWin() {
       state.view = "options";
@@ -1061,6 +1066,7 @@
       const silver = state.ticker === "SV";
       const brent = state.ticker === "BR";
       const rts = state.ticker === "RI";
+      const sber = state.ticker === "SR";
       const entryRule = p.entry_rule || (btc
         ? "Вход: физики за 60 минут закрыли не меньше 95-го процентиля прошлых дней. Закрыли лонг — шорт. Закрыли шорт — лонг."
         : silver
@@ -1069,21 +1075,27 @@
             ? "Вход: физики за 30 минут закрыли от 2 802, окно не длиннее 40 минут. Закрыли лонг — лонг. Закрыли шорт — шорт."
             : rts
               ? "Вход: физики за 30 минут закрыли от 910, окно не длиннее 40 минут. Закрыли лонг — шорт. Закрыли шорт — лонг."
-              : "Вход: физики за 60 минут закрыли от 8 000. Закрыли лонг — шорт. Закрыли шорт — лонг.");
+              : sber
+                ? "Вход: физики за 30 минут закрыли от 2 956, окно не длиннее 40 минут. Закрыли лонг — шорт. Закрыли шорт — лонг."
+                : "Вход: физики за 60 минут закрыли от 8 000. Закрыли лонг — шорт. Закрыли шорт — лонг.");
       const exitRule = p.exit_rule || (btc
         ? "Выход через 12 срезов ФУТОИ, около 60 минут, либо на смене контракта."
         : rts
           ? "Выход: юрики за 30 минут закрыли от 349 той стороны, которую закрыли физики. Иначе выход на смене контракта."
-          : "Выход: юрики закрыли от 8 000 той стороны, которую закрыли физики. Иначе выход на смене контракта.");
-      const flowWindow = (brent || rts) ? "30 минут" : "60 минут";
+          : sber
+            ? "Выход: физики за 30 минут закрыли от 2 956 сторону против позиции. Иначе выход на смене контракта."
+            : "Выход: юрики закрыли от 8 000 той стороны, которую закрыли физики. Иначе выход на смене контракта.");
+      const flowWindow = (brent || rts || sber) ? "30 минут" : "60 минут";
       const flow = (p.fiz_long_close != null)
         ? ` Сейчас закрытие физиков за ${flowWindow}: лонг ${fmt(p.fiz_long_close)}, шорт ${fmt(p.fiz_short_close)}.`
         : "";
       const yur = rts && p.yur_long_close != null
         ? ` Юрики за 30 минут: закрыли лонг ${fmt(p.yur_long_close)}, шорт ${fmt(p.yur_short_close)}.`
-        : (p.d_yur_long != null)
-          ? ` Юрики на последнем срезе: лонг ${fmt(p.d_yur_long)}, шорт ${fmt(p.d_yur_short)}.`
-          : "";
+        : sber
+          ? ""
+          : (p.d_yur_long != null)
+            ? ` Юрики на последнем срезе: лонг ${fmt(p.d_yur_long)}, шорт ${fmt(p.d_yur_short)}.`
+            : "";
       const days = p.days_left != null ? ` До последнего дня контракта ${p.days_left} торг. дн.` : "";
       if (open && open.side) {
         const side = open.side === "short" ? "шорт" : "лонг";
@@ -1788,7 +1800,7 @@
       renderDecision();
     }
     async function refreshPaper() {
-      const statusUrl = state.ticker === "BT" ? "/api/btc/status" : state.ticker === "SV" ? "/api/sv/status" : state.ticker === "BR" ? "/api/br/status" : state.ticker === "RI" ? "/api/ri/status" : "/api/combo/status";
+      const statusUrl = state.ticker === "BT" ? "/api/btc/status" : state.ticker === "SV" ? "/api/sv/status" : state.ticker === "BR" ? "/api/br/status" : state.ticker === "RI" ? "/api/ri/status" : state.ticker === "SR" ? "/api/sr/status" : "/api/combo/status";
       const [paperRes, comboRes] = await Promise.all([
         fetch("/api/paper"),
         fetch(statusUrl).catch(() => null),
@@ -1882,7 +1894,7 @@
     async function takeSignal() {
       const sig = state.signal;
       if (!sig?.can_take) throw new Error(sig?.reason || "сигнал нельзя взять");
-      const takeUrl = state.ticker === "BT" ? "/api/btc/take" : state.ticker === "SV" ? "/api/sv/take" : state.ticker === "BR" ? "/api/br/take" : state.ticker === "RI" ? "/api/ri/take" : "/api/combo/take";
+      const takeUrl = state.ticker === "BT" ? "/api/btc/take" : state.ticker === "SV" ? "/api/sv/take" : state.ticker === "BR" ? "/api/br/take" : state.ticker === "RI" ? "/api/ri/take" : state.ticker === "SR" ? "/api/sr/take" : "/api/combo/take";
       const res = await fetch(takeUrl, { method: "POST" });
       const data = await res.json();
       if (!res.ok) throw new Error(apiErr(data, res.statusText));
