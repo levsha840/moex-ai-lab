@@ -11,7 +11,7 @@ STORE = data_file("paper.json")
 _LOCK = RLock()
 
 
-DEFAULT_CAPITAL = 100_000.0
+DEFAULT_CAPITAL = 1_000_000.0
 
 
 def _empty() -> dict[str, Any]:

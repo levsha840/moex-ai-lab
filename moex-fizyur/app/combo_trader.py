@@ -233,8 +233,6 @@ def _marks(mkt: dict[str, Any]) -> dict[str, Any]:
 def plan_now(client: Any, *, force: bool = False) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     state = load_state()
     acc = paper_book.load_account()
-    if not acc.get("fills") and float(acc.get("capital") or 0) != paper_book.DEFAULT_CAPITAL:
-        acc = paper_book.reset_account(paper_book.DEFAULT_CAPITAL)
     mkt = market(client, force=force)
     marked = paper_book.mark_account(acc, paper_book.quote_marks(client, acc, _marks(mkt)))
     positions = paper_book.own_positions(marked, TICKER)
@@ -508,7 +506,7 @@ def start_background() -> None:
     if _THREAD and _THREAD.is_alive():
         return
     acc = paper_book.load_account()
-    if not acc.get("fills") and not acc.get("positions"):
+    if not acc.get("fills") and not acc.get("positions") and not paper_book.STORE.exists():
         paper_book.reset_account(paper_book.DEFAULT_CAPITAL)
     state = load_state()
     if not STATE_PATH.exists():
