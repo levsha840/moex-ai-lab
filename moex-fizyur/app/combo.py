@@ -16,7 +16,7 @@ from typing import Any
 # Chart timestamps are MSK wall-clock tagged as UTC.
 WALL = timezone.utc
 
-EQUITY_DEFAULT = 100_000.0
+EQUITY_DEFAULT = 1_000_000.0
 GO_FALLBACK = 13_218.0
 PRESS_FRAC = 0.70
 CAUTION_FRAC = 0.50
