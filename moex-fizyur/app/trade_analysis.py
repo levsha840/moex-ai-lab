@@ -91,6 +91,74 @@ def _median(values: list[float]) -> float | None:
     return round(float(median(values)), 2)
 
 
+def _num(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _signal_close(trade: dict[str, Any]) -> float | None:
+    closes = [abs(v) for v in (_num(trade.get("fiz_long_close")), _num(trade.get("fiz_short_close"))) if v is not None]
+    if not closes:
+        return None
+    return max(closes)
+
+
+def _enrich(trade: dict[str, Any]) -> dict[str, Any]:
+    row = dict(trade)
+    step = _num(row.get("stepprice")) or 1.0
+    qty = abs(int(row.get("qty") or 0))
+    slip = 0.0
+    seen_slip = False
+    for key in ("entry_slip", "exit_slip"):
+        value = _num(row.get(key))
+        if value is not None:
+            slip += value * qty * step
+            seen_slip = True
+    row["slip_rub"] = round(slip, 2) if seen_slip else None
+    close = _signal_close(row)
+    threshold = _num(row.get("threshold"))
+    row["signal_close"] = close
+    row["signal_ratio"] = round(close / threshold, 3) if close is not None and threshold else None
+    mfe = _num(row.get("mfe_rub"))
+    give = _num(row.get("giveback_rub"))
+    row["giveback_share"] = round(give / mfe, 3) if mfe and mfe > 0 and give is not None else None
+    mae = _num(row.get("mae_rub"))
+    net = _num(row.get("net_rub")) or 0.0
+    row["went_red"] = bool(mae is not None and mae < 0)
+    row["red_then_win"] = bool(mae is not None and mae < 0 and net > 0)
+    row["green_then_loss"] = bool(mfe is not None and mfe > 0 and net <= 0)
+    return row
+
+
+def _signal_bucket(trade: dict[str, Any]) -> str:
+    ratio = _num(trade.get("signal_ratio"))
+    if ratio is None:
+        return "нет сигнала на карточке"
+    if ratio < 1.15:
+        return "сигнал у порога"
+    return "сигнал сильнее порога"
+
+
+def _days_bucket(trade: dict[str, Any]) -> str:
+    days = _num(trade.get("days_left"))
+    if days is None:
+        return "срок до экспирации неизвестен"
+    if days <= 10:
+        return "до экспирации 10 дней и меньше"
+    if days <= 30:
+        return "до экспирации 11–30 дней"
+    return "до экспирации больше 30 дней"
+
+
+def _reason_bucket(trade: dict[str, Any]) -> str:
+    reason = str(trade.get("exit_reason") or "причина выхода не записана").strip()
+    return reason[:80] or "причина выхода не записана"
+
+
 def _bucket(trades: list[dict[str, Any]]) -> dict[str, Any]:
     nets = [float(t.get("net_rub") or 0) for t in trades]
     wins = [t for t in trades if float(t.get("net_rub") or 0) > 0]
@@ -101,15 +169,11 @@ def _bucket(trades: list[dict[str, Any]]) -> dict[str, Any]:
     maes = [float(t["mae_rub"]) for t in trades if t.get("mae_rub") is not None]
     mfes = [float(t["mfe_rub"]) for t in trades if t.get("mfe_rub") is not None]
     givebacks = [float(t["giveback_rub"]) for t in trades if t.get("giveback_rub") is not None]
-    green_then_loss = [
-        t for t in trades
-        if t.get("mfe_rub") is not None and float(t.get("mfe_rub") or 0) > 0 and float(t.get("net_rub") or 0) <= 0
-    ]
-    slips = []
-    for trade in trades:
-        for key in ("entry_slip", "exit_slip"):
-            if trade.get(key) is not None:
-                slips.append(float(trade[key]))
+    shares = [float(t["giveback_share"]) for t in trades if t.get("giveback_share") is not None]
+    slips = [float(t["slip_rub"]) for t in trades if t.get("slip_rub") is not None]
+    ratios = [float(t["signal_ratio"]) for t in trades if t.get("signal_ratio") is not None]
+    green_then_loss = [t for t in trades if t.get("green_then_loss")]
+    red_then_win = [t for t in trades if t.get("red_then_win")]
     net = round(sum(nets), 2)
     top = sorted(nets, reverse=True)[:3]
     return {
@@ -127,13 +191,45 @@ def _bucket(trades: list[dict[str, Any]]) -> dict[str, Any]:
         "median_mae_rub": _median(maes),
         "median_mfe_rub": _median(mfes),
         "median_giveback_rub": _median(givebacks),
+        "median_giveback_share": _median(shares),
         "green_then_loss": len(green_then_loss),
-        "median_slip": _median(slips),
+        "red_then_win": len(red_then_win),
+        "median_slip_rub": _median(slips),
+        "median_signal_ratio": _median(ratios),
         "with_path": sum(1 for t in trades if t.get("mae_rub") is not None),
+        "with_signal": sum(1 for t in trades if t.get("signal_ratio") is not None),
     }
 
 
-def _findings(closed: list[dict[str, Any]], open_cards: list[dict[str, Any]], skips: list[dict[str, Any]], by_ticker: dict[str, Any]) -> list[dict[str, str]]:
+def _group(trades: list[dict[str, Any]], key_fn) -> dict[str, Any]:
+    grouped: dict[str, list] = defaultdict(list)
+    for trade in trades:
+        grouped[str(key_fn(trade))].append(trade)
+    return {name: _bucket(rows) for name, rows in sorted(grouped.items(), key=lambda item: (-len(item[1]), item[0]))}
+
+
+def _skip_groups(skips: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    counts: dict[str, int] = defaultdict(int)
+    for skip in skips:
+        reason = str(skip.get("reason") or "причина не записана")
+        if "ГО" in reason:
+            label = "нет свободного ГО"
+        elif "устарел" in reason:
+            label = "сигнал устарел"
+        else:
+            label = reason[:80]
+        counts[label] += 1
+    return [{"reason": name, "n": n} for name, n in sorted(counts.items(), key=lambda item: (-item[1], item[0]))]
+
+
+def _findings(
+    closed: list[dict[str, Any]],
+    open_cards: list[dict[str, Any]],
+    skips: list[dict[str, Any]],
+    by_ticker: dict[str, Any],
+    by_exit: dict[str, Any],
+    by_signal: dict[str, Any],
+) -> list[dict[str, str]]:
     findings = []
     n = len(closed)
     if n < 8:
@@ -151,7 +247,15 @@ def _findings(closed: list[dict[str, Any]], open_cards: list[dict[str, Any]], sk
                 "text": f"Ход цены внутри сделки есть у {path_n} из {n} закрытых карточек. Старые исполнения paper хранят только цену входа и выхода.",
             }
         )
-    green_loss = [t for t in closed if t.get("mfe_rub") is not None and float(t.get("mfe_rub") or 0) > 0 and float(t.get("net_rub") or 0) <= 0]
+    signal_n = sum(1 for t in closed if t.get("signal_ratio") is not None)
+    if closed and signal_n < n:
+        findings.append(
+            {
+                "title": "Сигнал ФУТОИ есть не у всех карточек",
+                "text": f"Закрытие физиков и порог записаны у {signal_n} из {n} сделок. Без этих полей нельзя отделить слабый вход от обычного.",
+            }
+        )
+    green_loss = [t for t in closed if t.get("green_then_loss")]
     if green_loss:
         findings.append(
             {
@@ -159,6 +263,17 @@ def _findings(closed: list[dict[str, Any]], open_cards: list[dict[str, Any]], sk
                 "text": (
                     f"Таких карточек {len(green_loss)}. Гипотеза: проверить на обучении более ранний выход. "
                     "На проверке правило можно ставить только если выросли и доход, и запас по просадке."
+                ),
+            }
+        )
+    red_win = [t for t in closed if t.get("red_then_win")]
+    if red_win:
+        findings.append(
+            {
+                "title": "Часть прибыльных сделок сначала уходила в минус",
+                "text": (
+                    f"Таких карточек {len(red_win)}. Ранний стоп по минусу срезал бы и эти сделки. "
+                    "Гипотезу стопа можно проверять только вместе с ними, на обучении и на проверке."
                 ),
             }
         )
@@ -173,6 +288,47 @@ def _findings(closed: list[dict[str, Any]], open_cards: list[dict[str, Any]], sk
                 ),
             }
         )
+    slips = [float(t["slip_rub"]) for t in closed if t.get("slip_rub") is not None]
+    if len(slips) >= 2 and median(slips) > 0:
+        findings.append(
+            {
+                "title": "Вход и выход платят спред",
+                "text": (
+                    f"Медиана отклонения от середины bid/ask {median(slips):.0f} ₽ на сделку. "
+                    "Это стоимость исполнения paper, её нужно вычитать до сравнения с гипотезой нового выхода."
+                ),
+            }
+        )
+    near = by_signal.get("сигнал у порога") or {}
+    strong = by_signal.get("сигнал сильнее порога") or {}
+    if near.get("n", 0) >= 3 and strong.get("n", 0) >= 3 and near.get("win") is not None and strong.get("win") is not None:
+        if strong["win"] - near["win"] >= 0.15:
+            findings.append(
+                {
+                    "title": "Входы у порога слабее более сильного закрытия",
+                    "text": (
+                        f"Доля прибыльных у порога {round(near['win'] * 100)}%, у более сильного сигнала {round(strong['win'] * 100)}%. "
+                        "Гипотеза: поднять порог входа. Менять правило можно только если обучение и проверка улучшат доход и просадку."
+                    ),
+                }
+            )
+    ranked_exits = [
+        (name, stats)
+        for name, stats in by_exit.items()
+        if stats.get("n", 0) >= 2 and name != "исполнение до журнала"
+    ]
+    if ranked_exits:
+        worst_name, worst = min(ranked_exits, key=lambda item: item[1].get("net_rub") or 0)
+        if (worst.get("net_rub") or 0) < 0:
+            findings.append(
+                {
+                    "title": "Одна причина выхода собирает минус",
+                    "text": (
+                        f"Выход «{worst_name}»: {worst['n']} сделок, чистый результат {worst['net_rub']} ₽. "
+                        "Это группа для проверки, а не основание сразу менять выход."
+                    ),
+                }
+            )
     for ticker, stats in by_ticker.items():
         win_h = stats.get("median_hold_win_h")
         loss_h = stats.get("median_hold_loss_h")
@@ -223,23 +379,22 @@ def build_report(account: dict[str, Any] | None = None) -> dict[str, Any]:
     account = account or paper_book.load_account()
     trade_journal.seed_legacy(account)
     events = trade_journal.load_events()
-    closed = _closed_trades(events)
+    closed = [_enrich(row) for row in _closed_trades(events)]
     legacy = _legacy_fills(account, events)
     # Legacy rows fill the gap until the journal has its own closed cards.
     journal_keys = {(t.get("secid"), t.get("entry_ts"), t.get("exit_ts")) for t in closed}
     for row in legacy:
         key = (row.get("secid"), row.get("entry_ts"), row.get("exit_ts"))
         if key not in journal_keys:
-            closed.append(row)
+            closed.append(_enrich(row))
     closed.sort(key=lambda row: str(row.get("exit_ts") or ""))
     skips = _skips(events)
     opened = list(trade_journal.load_open().values())
-    by_ticker = {}
-    grouped: dict[str, list] = defaultdict(list)
-    for trade in closed:
-        grouped[str(trade.get("ticker") or "?")].append(trade)
-    for ticker, rows in grouped.items():
-        by_ticker[ticker] = _bucket(rows)
+    by_ticker = _group(closed, lambda trade: trade.get("ticker") or "?")
+    by_exit = _group(closed, _reason_bucket)
+    by_signal = _group(closed, _signal_bucket)
+    by_days = _group(closed, _days_bucket)
+    by_side = _group(closed, lambda trade: trade.get("side") or "?")
     return {
         "ok": True,
         "mode": "paper",
@@ -250,7 +405,12 @@ def build_report(account: dict[str, Any] | None = None) -> dict[str, Any]:
         "skips": len(skips),
         "summary": _bucket(closed),
         "by_ticker": by_ticker,
-        "findings": _findings(closed, opened, skips, by_ticker),
+        "by_exit": by_exit,
+        "by_signal": by_signal,
+        "by_days": by_days,
+        "by_side": by_side,
+        "skip_groups": _skip_groups(skips),
+        "findings": _findings(closed, opened, skips, by_ticker, by_exit, by_signal),
         "trades": closed[-40:],
         "open_trades": opened,
         "skip_rows": skips[-20:],

@@ -20,6 +20,8 @@ def test_journal_keeps_path_and_does_not_change_rules(tmp_path, monkeypatch):
             "last": 84000,
             "mid": 84000,
             "fiz_long_close": 8100,
+            "threshold": 8000,
+            "days_left": 24,
             "signal_time": "2026-12-23 12:00:00",
         },
     )
@@ -34,7 +36,15 @@ def test_journal_keeps_path_and_does_not_change_rules(tmp_path, monkeypatch):
         fee=8,
         stepprice=1,
         realized=-200,
-        context={"reason": "юрики закрыли", "source": "auto", "bid": 84099, "offer": 84101, "mid": 84100},
+        context={
+            "reason": "юрики закрыли",
+            "source": "auto",
+            "bid": 84099,
+            "offer": 84101,
+            "mid": 84100,
+            "fiz_short_close": 8200,
+            "signal_time": "2026-12-23 13:00:00",
+        },
     )
     note_skip(ticker="BR", signal_time="2026-12-23 12:05:00", reason="ГО 200000 больше свободного equity 1000")
     note_skip(ticker="BR", signal_time="2026-12-23 12:05:00", reason="ГО 200000 больше свободного equity 1000")
@@ -49,7 +59,19 @@ def test_journal_keeps_path_and_does_not_change_rules(tmp_path, monkeypatch):
     assert trade["mae_rub"] == -500
     assert trade["net_rub"] == -216
     assert trade["giveback_rub"] == 600
+    assert trade["fiz_long_close"] == 8100
+    assert trade["threshold"] == 8000
+    assert trade["days_left"] == 24
+    assert trade["exit_fiz_short_close"] == 8200
+    assert trade["entry_bid"] == 83999
+    assert trade["exit_offer"] == 84101
+    assert trade["signal_ratio"] == 1.012
+    assert trade["green_then_loss"] is True
+    assert trade["red_then_win"] is False
     assert report["skips"] == 1
+    assert report["by_signal"]["сигнал у порога"]["n"] == 1
+    assert report["by_exit"]["юрики закрыли"]["n"] == 1
+    assert report["by_days"]["до экспирации 11–30 дней"]["n"] == 1
     titles = [row["title"] for row in report["findings"]]
     assert "Выборка ещё короткая" in titles
     assert "Сделки успели быть в плюсе и закрылись в минус" in titles

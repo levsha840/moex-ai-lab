@@ -51,7 +51,8 @@
     .ticket .buy { background:var(--long); color:#062214; border:none; font-weight:800; padding:.26rem .6rem; border-radius:6px; cursor:pointer; }
     .ticket .sell { background:var(--short); color:#fff; border:none; font-weight:800; padding:.26rem .6rem; border-radius:6px; cursor:pointer; }
     .note { color:var(--muted); font-size:.7rem; }
-    .analysis { display:none; padding:.45rem .7rem .55rem; border-bottom:1px solid var(--line); max-height:240px; overflow:auto; font:12px/1.4 system-ui,sans-serif; flex-shrink:0; background:#0e151c; }
+    .analysis { display:none; padding:.45rem .7rem .55rem; border-bottom:1px solid var(--line); max-height:min(52vh, 440px); overflow:auto; font:12px/1.4 system-ui,sans-serif; flex-shrink:0; background:#0e151c; }
+    .analysis h5 { margin:.45rem 0 .15rem; font:700 11px system-ui; color:var(--muted); }
     .analysis.open { display:block; }
     .analysis h4 { margin:0 0 .3rem; font:700 11px system-ui; color:var(--muted); }
     .analysis .find { padding:.28rem 0; border-bottom:1px solid var(--line); }
@@ -1794,15 +1795,48 @@
       if (!res.ok) throw new Error(data.detail || res.statusText);
       const sum = data.summary || {};
       const findings = (data.findings || []).map(f => `<div class="find"><b>${f.title || ""}</b><span>${f.text || ""}</span></div>`).join("");
+      const groupTable = (title, groups) => {
+        const entries = Object.entries(groups || {});
+        if (!entries.length) return "";
+        const body = entries.map(([name, g]) => {
+          const net = Number(g.net_rub || 0);
+          const cls = net > 0 ? "up" : net < 0 ? "dn" : "";
+          const win = g.win == null ? "—" : `${Math.round(g.win * 100)}%`;
+          const give = g.median_giveback_rub == null ? "—" : fmtPx(g.median_giveback_rub);
+          return `<tr><td class="l">${name}</td><td>${g.n || 0}</td><td class="${cls}">${net>0?"+":""}${fmtPx(net)}</td><td>${win}</td><td>${give}</td></tr>`;
+        }).join("");
+        return `<h5>${title}</h5><table><thead><tr><th class="l">группа</th><th>сделок</th><th>итог</th><th>прибыльных</th><th>медиана отката</th></tr></thead><tbody>${body}</tbody></table>`;
+      };
+      const futoi = t => {
+        const close = t.signal_close == null ? null : t.signal_close;
+        const thr = t.threshold == null ? null : t.threshold;
+        if (close == null && t.fiz_long_close == null && t.fiz_short_close == null) return "—";
+        const shown = close == null ? (t.fiz_long_close ?? t.fiz_short_close) : close;
+        return thr == null ? String(shown) : `${shown}/${thr}`;
+      };
       const rows = (data.trades || []).slice().reverse().slice(0, 12).map(t => {
         const net = Number(t.net_rub || 0);
         const cls = net > 0 ? "up" : net < 0 ? "dn" : "";
         const mae = t.mae_rub == null ? "—" : fmtPx(t.mae_rub);
         const mfe = t.mfe_rub == null ? "—" : fmtPx(t.mfe_rub);
-        return `<tr><td class="l">${t.ticker || ""} ${t.side || ""}</td><td class="${cls}">${net>0?"+":""}${fmtPx(net)}</td><td>${mae}</td><td>${mfe}</td><td class="l">${t.exit_reason || ""}</td></tr>`;
+        const give = t.giveback_rub == null ? "—" : fmtPx(t.giveback_rub);
+        const slip = t.slip_rub == null ? "—" : fmtPx(t.slip_rub);
+        const hold = t.hold_sec == null ? "—" : `${(t.hold_sec / 3600).toFixed(1)}ч`;
+        return `<tr><td class="l">${t.ticker || ""} ${t.side || ""}</td><td class="${cls}">${net>0?"+":""}${fmtPx(net)}</td><td>${mae}</td><td>${mfe}</td><td>${give}</td><td>${slip}</td><td>${futoi(t)}</td><td>${hold}</td><td class="l">${t.exit_reason || ""}</td></tr>`;
       }).join("");
-      const opens = (data.open_trades || []).map(t => `<div class="find"><b>${t.ticker || ""} ${t.secid || ""} · ${t.side || ""}</b><span>вход ${fmtPx(t.entry)} · худшая ${fmtPx(t.mae_rub)} ₽ · лучшая ${fmtPx(t.mfe_rub)} ₽</span></div>`).join("");
-      el.innerHTML = `<div class="find"><b>Закрыто ${data.closed || 0} · открыто ${data.open || 0} · пропусков ${data.skips || 0}</b><span>чистый результат закрытых ${fmtPx(sum.net_rub || 0)} ₽. ${data.note || ""}</span></div>${findings}${opens}${rows ? `<table><thead><tr><th class="l">сделка</th><th>итог</th><th>худшая</th><th>лучшая</th><th class="l">выход</th></tr></thead><tbody>${rows}</tbody></table>` : ""}`;
+      const opens = (data.open_trades || []).map(t => {
+        const signal = t.fiz_long_close == null && t.fiz_short_close == null ? "сигнал не записан" : `ФУТОИ ${t.fiz_long_close ?? "—"} / ${t.fiz_short_close ?? "—"}`;
+        return `<div class="find"><b>${t.ticker || ""} ${t.secid || ""} · ${t.side || ""}</b><span>вход ${fmtPx(t.entry)} · худшая ${fmtPx(t.mae_rub)} ₽ · лучшая ${fmtPx(t.mfe_rub)} ₽ · ${signal}${t.days_left == null ? "" : ` · до экспирации ${t.days_left} дн`}</span></div>`;
+      }).join("");
+      const skips = (data.skip_groups || []).map(s => `<div class="find"><b>${s.reason || "пропуск"}</b><span>${s.n || 0}</span></div>`).join("");
+      const sumBits = [
+        sum.win == null ? null : `прибыльных ${Math.round(sum.win * 100)}%`,
+        sum.median_mfe_rub == null ? null : `медиана лучшей точки ${fmtPx(sum.median_mfe_rub)} ₽`,
+        sum.median_mae_rub == null ? null : `медиана худшей точки ${fmtPx(sum.median_mae_rub)} ₽`,
+        sum.median_giveback_rub == null ? null : `медиана отката ${fmtPx(sum.median_giveback_rub)} ₽`,
+        sum.median_slip_rub == null ? null : `медиана спреда ${fmtPx(sum.median_slip_rub)} ₽`,
+      ].filter(Boolean).join(" · ");
+      el.innerHTML = `<div class="find"><b>Закрыто ${data.closed || 0} · открыто ${data.open || 0} · пропусков ${data.skips || 0}</b><span>чистый результат закрытых ${fmtPx(sum.net_rub || 0)} ₽${sumBits ? ` · ${sumBits}` : ""}. ${data.note || ""}</span></div>${findings}${groupTable("По бумагам", data.by_ticker)}${groupTable("По причине выхода", data.by_exit)}${groupTable("По силе сигнала", data.by_signal)}${groupTable("По сроку до экспирации", data.by_days)}${opens ? `<h5>Открытые</h5>${opens}` : ""}${skips ? `<h5>Пропуски</h5>${skips}` : ""}${rows ? `<h5>Карточки</h5><table><thead><tr><th class="l">сделка</th><th>итог</th><th>худшая</th><th>лучшая</th><th>откат</th><th>спред</th><th>ФУТОИ</th><th>срок</th><th class="l">выход</th></tr></thead><tbody>${rows}</tbody></table>` : ""}`;
     }
     function mskTime(ts) {
       if (!ts) return "—";
