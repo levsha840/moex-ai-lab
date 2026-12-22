@@ -352,7 +352,7 @@
   </div>
   <div class="more-panel" id="morePanel">
     <span class="bbo" id="bbo"></span>
-    <button class="preset crisis-tab" id="openCrisis" title="Кризис · C">Кризис</button>
+    <button class="preset crisis-tab" id="openCrisis" title="Кризис Si · C">Кризис Si</button>
     <button class="tog" id="togDesk" title="Полоса ФИЗ/OI PCR">Desk</button>
     <button class="tog" id="togPanes" title="Нетто Ф/Ю и delta">Панели</button>
     <button class="tog" id="togTrade" title="Paper-сделки">Paper</button>
@@ -780,6 +780,10 @@
         load().catch(showErr);
       });
     }
+    function clearWallLines() {
+      (state.wallLines || []).forEach(l => { try { candleSeries.removePriceLine(l); } catch (_) {} });
+      state.wallLines = [];
+    }
     function clearChartPending() {
       try {
         candleSeries.setData([]);
@@ -789,6 +793,7 @@
         deltaSer.setData([]);
         flowGuide.setData([]);
         candleSeries.setMarkers([]);
+        clearWallLines();
       } catch (_) {}
       $("status").textContent = `загрузка ${state.tf}…`;
     }
@@ -799,6 +804,7 @@
     function updateSym() {
       $("symLabel").textContent = state.ticker;
       $("symName").textContent = state.name;
+      document.title = `${state.ticker} · торговля ФИЗ/ЮР`;
       const btc = state.ticker === "BT";
       const silver = state.ticker === "SV";
       const brent = state.ticker === "BR";
@@ -1039,8 +1045,8 @@
       loadDesk(true).catch(() => {});
     }
     function setWallLines(desk) {
-      (state.wallLines || []).forEach(l => { try { candleSeries.removePriceLine(l); } catch (_) {} });
-      state.wallLines = [];
+      clearWallLines();
+      if (desk?.ticker && desk.ticker !== state.ticker) return;
       const pw = desk?.put_wall, cw = desk?.call_wall;
       if (pw && pw.strike) {
         state.wallLines.push(candleSeries.createPriceLine({
@@ -1153,9 +1159,10 @@
       if ($("acctNote")) $("acctNote").textContent = `${d.verdict}. ${d.now} Заявка на биржу не уходит.`;
     }
     function renderDesk(d) {
+      if (d.ticker && d.ticker !== state.ticker) return;
       state.desk = d;
       const p = d.positions || {};
-      const s = d.front || d.sih7 || d.siz6 || {};
+      const s = d.front || (state.ticker === "Si" ? (d.sih7 || d.siz6 || {}) : {});
       const spot = d.spot || {};
       const w5 = d.window5d || {};
       const yf = d.yur_follow || {};
@@ -1177,20 +1184,23 @@
         verdEl.textContent = "лонг · ждать";
         verdEl.className = "val warn";
       } else {
-        const v = d.verdict || "—";
+        const v = state.ticker === "Si" ? (d.verdict || "—") : "ждать";
         verdEl.textContent = String(v).startsWith("CRITICAL") ? "CRITICAL" : String(v).startsWith("WARNING") ? "WARNING" : "ждать";
-        verdEl.className = "val " + (String(v).startsWith("CRITICAL") ? "crit" : (d.alerts||[]).length ? "warn" : "ok");
+        verdEl.className = "val " + (String(v).startsWith("CRITICAL") ? "crit" : (state.ticker === "Si" && (d.alerts||[]).length ? "warn" : "ok"));
       }
       const liveAsOf = ySnap.time || yf.asof_msk || p.date || d.asof || "";
       $("deskAsOf").textContent = (yf.auth && yf.auth.ok ? "ALGOPACK · " : "ISS · ") + liveAsOf;
       $("deskPx").textContent = nFmt(s.last || s.settle);
-      $("deskPxSub").textContent = `${s.secid || "Si"} · spot ${spot.last ?? "—"} · ${s.chg_pct != null ? signed(s.chg_pct) + "%" : "—"}`;
+      const chg = s.chg_pct != null ? s.chg_pct : s.change_pct;
+      const spotBit = spot.last != null ? ` · spot ${spot.last}` : "";
+      $("deskPxSub").textContent = `${s.secid || state.ticker}${spotBit} · ${chg != null ? signed(chg) + "%" : "—"}`;
       const pct = ySnap.fiz_pct_oi != null ? ySnap.fiz_pct_oi : p.fiz_net_pct_oi;
       const fizNet = ySnap.fiz_net != null ? ySnap.fiz_net : p.fiz_net;
       const yurNet = ySnap.yur_net != null ? ySnap.yur_net : p.yur_net;
       const oi = ySnap.oi != null ? ySnap.oi : p.oi_total;
       $("deskFizPct").textContent = pct != null ? pct + "%" : "—";
-      $("deskFizPct").className = "val " + (pct >= 32 ? "crit" : pct >= 28 ? "warn" : "ok");
+      const siCrisis = state.ticker === "Si";
+      $("deskFizPct").className = "val " + (siCrisis && pct >= 32 ? "crit" : siCrisis && pct >= 28 ? "warn" : "ok");
       $("deskFizSub").textContent = `net ${signed(fizNet)} · OI ${nFmt(oi)}`;
       $("deskYur").textContent = signed(yurNet);
       $("deskYur").className = "val " + (yurNet > 0 ? "crit" : (Number(yurNet) < 0 ? "pos" : ""));
@@ -1201,7 +1211,7 @@
       $("deskWalls").textContent = `${pw ? Math.round(pw.strike) : "—"} / ${cw ? Math.round(cw.strike) : "—"}`;
       $("deskWallSub").textContent = d.near_exp ? `эксп. ${d.near_exp}` : "ближняя эксп.";
       const o = d.options_fiz_yur || {};
-      const alerts = d.alerts || [];
+      const alerts = state.ticker === "Si" ? (d.alerts || []) : [];
       const marks = (yf.marks || []).slice(0, 6).map(m => `<div class="stat">${m}</div>`).join("");
       $("deskSide").innerHTML = `
         <h3>Справка: крупный игрок</h3>
@@ -1212,7 +1222,7 @@
         <div class="stat">юнит: ${yf.unit || "—"}</div>
         ${marks}
         <h3>Фьючерс / опционы</h3>
-        <div class="stat">ФИЗ/OI <b class="${pct >= 28 ? "cr-neg" : ""}">${pct ?? "—"}%</b></div>
+        <div class="stat">ФИЗ/OI <b class="${siCrisis && pct >= 28 ? "cr-neg" : ""}">${pct ?? "—"}%</b></div>
         <div class="stat">ЮР net <b class="${clsSign(yurNet)}">${signed(yurNet)}</b></div>
         <div class="stat">опц. ЮР пут ${signed((yf.options||{}).yur_put_net)} · колл ${signed((yf.options||{}).yur_call_net)}</div>
         <div class="stat">PCR ${d.pcr_oi ?? "—"} · vol ${d.pcr_vol ?? "—"}</div>
@@ -1220,17 +1230,23 @@
         <div class="stat">call ${cw ? Math.round(cw.strike) + " (" + nFmt(cw.oi) + ")" : "—"}</div>
         ${o.read ? `<div class="side-note" style="margin-top:.35rem">${o.read}</div>` : ""}
         ${alerts.length ? `<h3>Алерты</h3>${alerts.map(a => `<div class="stat">${a.level}: ${a.msg}</div>`).join("")}` : `<div class="side-note" style="margin-top:.35rem">алертов нет</div>`}
-        <div class="side-note" style="margin-top:.4rem"><a class="link" href="#" id="deskOpenCrisis">полный кризисный аудит</a> · O опцион · C кризис</div>`;
+        <div class="side-note" style="margin-top:.4rem">${state.ticker === "Si" ? `<a class="link" href="#" id="deskOpenCrisis">полный кризисный аудит Si</a> · ` : ""}O опцион${state.ticker === "Si" ? " · C кризис Si" : ""}</div>`;
       const link = $("deskOpenCrisis");
       if (link) link.onclick = (e) => { e.preventDefault(); openCrisis(); };
       setWallLines(d);
     }
     async function loadDesk(force) {
-      if (!force && state.desk && Date.now() - (state._deskAt || 0) < 60000) return state.desk;
       const ticker = state.ticker || "Si";
+      if (!force && state.desk && state.desk.ticker === ticker && Date.now() - (state._deskAt || 0) < 60000) return state.desk;
+      if (state.desk && state.desk.ticker && state.desk.ticker !== ticker) {
+        state.desk = null;
+        clearWallLines();
+        if ($("deskSide")) $("deskSide").innerHTML = `<div class="side-note">загрузка ${ticker}…</div>`;
+      }
       const res = await fetch(`/api/desk?ticker=${encodeURIComponent(ticker)}`);
       if (!res.ok) throw new Error("desk failed");
       const desk = await res.json();
+      if (ticker !== state.ticker) return desk;
       state._deskAt = Date.now();
       renderDesk(desk);
       return desk;
@@ -2004,7 +2020,7 @@
         candleSeries.setData(candles.map(c=>({time:c.time,open:c.open,high:c.high,low:c.low,close:c.close})));
         state.bidLine = state.askLine = null;
         state.priceLines = [];
-        state.wallLines = [];
+        clearWallLines();
         applyVolColors();
         candleSeries.setMarkers(markers());
         setLevels(data.levels);

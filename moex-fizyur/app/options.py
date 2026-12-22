@@ -57,10 +57,28 @@ def asset_code_for(ticker: str) -> str:
         "IMOEXF": "MIX",
         "GAZPF": "GAZR",
         "SBERF": "SBRF",
+        "SR": "SBRF",
+        "BR": "BR",
     }
     if raw in mapped:
         return mapped[raw]
     return raw.upper()
+
+
+# ISS openpositions and the ROPD board use these asset codes.
+# Option-calc uses SI for the dollar future; the board and openpositions use Si.
+_ISS_OPTION_ASSET = {
+    "Si": "Si",
+    "SV": "SILV",
+    "BR": "BR",
+    "RI": "RTS",
+    "SR": "SBRF",
+}
+
+
+def iss_option_asset(ticker: str) -> str | None:
+    """Return the ISS options asset for a traded future, or None if it has no listed options."""
+    return _ISS_OPTION_ASSET.get((ticker or "").strip())
 
 
 def norm_cdf(x: float) -> float:

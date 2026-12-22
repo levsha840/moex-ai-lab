@@ -23,6 +23,10 @@ ALERT_REBOUND_PP = 8.0
 CRISIS_SEP_LOW_PCT = 11.73  # 2026-09-21 reference low
 
 _THREAD_LOCAL = threading.local()
+_BOARD_LOCK = threading.Lock()
+_BOARD_RAW: dict[str, Any] = {"at": 0.0, "secs": [], "mds": {}}
+# ROPD mixes futures options with options on the cash underlying.
+_SPOT_OPTION_UNDERLYING = {"USD000UTSTOM", "EUR_RUB__TOM", "SBER", "SBERP"}
 
 
 def _client() -> httpx.Client:
@@ -206,10 +210,18 @@ def fut_history(n_days: int = 20) -> list[dict[str, Any]]:
     return out
 
 
+def _iss_asset_code(asset: str) -> str:
+    code = (asset or "Si").strip()
+    if not code or not all(ch.isalnum() for ch in code):
+        raise ValueError(f"bad options asset: {asset}")
+    return code
+
+
 def fetch_opt_openpositions(
     option_type: str,
     day: str | None = None,
     *,
+    asset: str = "Si",
     margin_style: str = "M",
     exec_type: str = "A",
     settle_type: str = "D",
@@ -225,8 +237,9 @@ def fetch_opt_openpositions(
     }
     if day:
         params["date"] = day
+    code = _iss_asset_code(asset)
     data = _get(
-        f"{ISS}/statistics/engines/futures/markets/options/openpositions/Si.json",
+        f"{ISS}/statistics/engines/futures/markets/options/openpositions/{code}.json",
         params,
         timeout=50.0,
         tries=4,
@@ -263,23 +276,26 @@ def fetch_opt_openpositions(
     }
 
 
-def options_fiz_yur(day: str | None = None) -> dict[str, Any]:
-    calls = fetch_opt_openpositions("C", day)
-    puts = fetch_opt_openpositions("P", day)
+def options_fiz_yur(day: str | None = None, asset: str = "Si") -> dict[str, Any]:
+    code = _iss_asset_code(asset)
+    calls = fetch_opt_openpositions("C", day, asset=code)
+    puts = fetch_opt_openpositions("P", day, asset=code)
     return {
         "date": (calls or puts or {}).get("date"),
+        "asset": code,
         "calls": calls,
         "puts": puts,
-        "read": _options_read(calls, puts),
+        "read": _options_read(calls, puts, asset=code),
     }
 
 
-def _options_read(calls: dict | None, puts: dict | None) -> str:
+def _options_read(calls: dict | None, puts: dict | None, asset: str = "Si") -> str:
     if not calls or not puts:
         return "неполные данные"
     parts = []
     if puts["yur_net"] > 0:
-        parts.append("ЮР нетто покупают путы (хедж от падения Si)")
+        hedge = "хедж от падения Si" if asset == "Si" else "хедж от падения"
+        parts.append(f"ЮР нетто покупают путы ({hedge})")
     if puts["fiz_net"] < 0:
         parts.append("ФИЗ нетто продают путы (сбор премии)")
     if calls["fiz_net"] > 0:
@@ -291,7 +307,11 @@ def _options_read(calls: dict | None, puts: dict | None) -> str:
     return "; ".join(parts) if parts else "нейтрально"
 
 
-def options_board_summary() -> dict[str, Any]:
+def _options_board_raw() -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    now = time.time()
+    with _BOARD_LOCK:
+        if _BOARD_RAW["secs"] and now - float(_BOARD_RAW["at"]) < 55:
+            return _BOARD_RAW["secs"], _BOARD_RAW["mds"]
     data = _get(
         f"{ISS}/engines/futures/markets/options/boards/ROPD/securities.json",
         {"iss.meta": "off", "iss.only": "securities,marketdata"},
@@ -300,15 +320,38 @@ def options_board_summary() -> dict[str, Any]:
     )
     secs = _table(data, "securities")
     mds = {r["SECID"]: r for r in _table(data, "marketdata")}
-    spot_info = front_si_quote()
-    spot = float(spot_info.get("last") or spot_info.get("settle") or 0)
+    with _BOARD_LOCK:
+        _BOARD_RAW["at"] = time.time()
+        _BOARD_RAW["secs"] = secs
+        _BOARD_RAW["mds"] = mds
+    return secs, mds
+
+
+def options_board_summary(asset: str = "Si", spot: float | None = None) -> dict[str, Any]:
+    code = _iss_asset_code(asset)
+    secs, mds = _options_board_raw()
+    if code == "Si" and not spot:
+        spot_info = front_si_quote()
+        spot = float(spot_info.get("last") or spot_info.get("settle") or 0)
+    else:
+        spot = float(spot or 0)
+        spot_info = {"last": spot or None, "secid": code}
 
     rows = []
     for s in secs:
-        if s.get("ASSETCODE") != "Si":
+        if s.get("ASSETCODE") != code:
+            continue
+        underlying = str(s.get("UNDERLYINGASSET") or "")
+        # SBRF lists both Sber share options (~300) and SR futures options (~28000).
+        if underlying in _SPOT_OPTION_UNDERLYING:
+            continue
+        if code == "SBRF" and underlying and not underlying.startswith("SR"):
+            continue
+        if code == "Si" and underlying and not underlying.startswith("Si"):
             continue
         strike = s.get("STRIKE")
-        if not strike or float(strike) < 1000:
+        # Si strikes sit near the dollar future. Silver and Brent strikes are below 1000.
+        if not strike or float(strike) <= 0 or (code == "Si" and float(strike) < 1000):
             continue
         m = mds.get(s["SECID"]) or {}
         oi = m.get("OPENPOSITION") or 0
@@ -349,8 +392,11 @@ def options_board_summary() -> dict[str, Any]:
         p = sum(x["oi"] for x in xs if x["type"] == "P")
         if c + p == 0:
             continue
-        puts = [x for x in xs if x["type"] == "P" and x["strike"] <= spot]
-        calls = [x for x in xs if x["type"] == "C" and x["strike"] >= spot]
+        if spot:
+            puts = [x for x in xs if x["type"] == "P" and x["strike"] <= spot]
+            calls = [x for x in xs if x["type"] == "C" and x["strike"] >= spot]
+        else:
+            puts, calls = [], []
         put_wall = max(puts, key=lambda z: z["oi"]) if puts else None
         call_wall = max(calls, key=lambda z: z["oi"]) if calls else None
         expiries.append(
@@ -369,15 +415,24 @@ def options_board_summary() -> dict[str, Any]:
     top_doi = sorted(rows, key=lambda z: -abs(z["oichg"]))[:12]
     top_oi = sorted(rows, key=lambda z: -z["oi"])[:12]
 
-    direction = "смешанно"
+    direction = "смешанно" if rows else "нет опционов"
     if doi_p > doi_c * 1.3 and oi_p > 0:
-        direction = "ближний flow в сторону путов (защита от падения Si / слабый USD)"
+        direction = (
+            "ближний flow в сторону путов (защита от падения Si / слабый USD)"
+            if code == "Si"
+            else "ближний flow в сторону путов"
+        )
     elif doi_c > doi_p * 1.3:
-        direction = "ближний flow в сторону коллов (ставки на рост Si / сильный USD)"
+        direction = (
+            "ближний flow в сторону коллов (ставки на рост Si / сильный USD)"
+            if code == "Si"
+            else "ближний flow в сторону коллов"
+        )
 
     near = next((e for e in expiries if e.get("put_wall") or e.get("call_wall")), None)
 
     return {
+        "asset": code,
         "spot": spot,
         "siz6": spot_info,
         "totals": {
