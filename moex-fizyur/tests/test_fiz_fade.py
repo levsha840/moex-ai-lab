@@ -76,9 +76,9 @@ def test_expiry_skip_when_five_or_fewer_trading_days_remain():
     assert plan["can_take"] is False
 
 
-def test_lots_use_ten_percent_of_the_deposit():
-    assert lots_for_deposit(100_000, 13_286.49) == 0
-    assert lots_for_deposit(100_000, 977.96) == 10
+def test_lots_use_fifteen_percent_of_the_deposit():
+    assert lots_for_deposit(100_000, 13_286.49) == 1
+    assert lots_for_deposit(100_000, 977.96) == 15
     assert lots_for_deposit(100_000, 977.96, free=5_000) == 5
 
 
@@ -90,7 +90,8 @@ def test_live_payload_marks_entry():
     assert plan["action"] == "short"
     assert sig["can_take"] is True
     assert sig["direction"] == "short"
-    assert sig["planned_lots"] == 11
+    assert sig["planned_lots"] == 16
+    assert plan["deposit_frac"] == 0.15
 
 
 def test_signal_marks_only_fade_entry_edge_and_yur_exit():

@@ -1068,6 +1068,7 @@
       const open = status && status.open;
       const p = plan || {};
       const lots = open ? Number(open.lots || 0) : Number(p.planned_lots || 0);
+      const fracPct = Math.round(Number(p.deposit_frac || 0.15) * 100);
       const btc = state.ticker === "BT";
       const silver = state.ticker === "SV";
       const brent = state.ticker === "BR";
@@ -1125,7 +1126,7 @@
           now: `Сейчас можно входить в ${side} ${lots || "—"} ${state.ticker}. ${p.reason || ""}`,
           entry: entryRule + flow,
           exit: exitRule + yur,
-          size: `Размер: ${lots || "—"} ${state.ticker}, 10% депозита, ГО ${fmtPx(p.go)} ₽. Paper по bid/ask.`,
+          size: `Размер: ${lots || "—"} ${state.ticker}, ${fracPct}% депозита, ГО ${fmtPx(p.go)} ₽. Paper по bid/ask.`,
         };
       }
       return {
@@ -1134,7 +1135,7 @@
         now: p.reason || "Сейчас в сделку не входим.",
         entry: entryRule + flow + days,
         exit: exitRule + yur + " Пока позиции нет, выходить не из чего.",
-        size: lots ? `На следующий вход: ${lots} ${state.ticker}, 10% депозита.` : `10% депозита, ГО ${fmtPx(p.go)} ₽. На 1 контракт сейчас не хватает.`,
+        size: lots ? `На следующий вход: ${lots} ${state.ticker}, ${fracPct}% депозита.` : `${fracPct}% депозита, ГО ${fmtPx(p.go)} ₽. На 1 контракт сейчас не хватает.`,
       };
     }
     function renderDecision() {

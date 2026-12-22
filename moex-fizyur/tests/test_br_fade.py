@@ -52,7 +52,7 @@ def test_window_longer_than_40_minutes_does_not_enter():
     assert "40" in plan["reason"]
 
 
-def test_ten_percent_of_100k_cannot_open_brent():
+def test_fifteen_percent_of_100k_cannot_open_brent():
     fiz_long = [100000] + [100000 - 500 * i for i in range(1, 7)]
     fiz_short = [20000] * 7
     plan = build_plan(
@@ -66,7 +66,7 @@ def test_ten_percent_of_100k_cannot_open_brent():
     assert plan["direction"] == "long"
     assert plan["planned_lots"] == 0
     assert plan["can_take"] is False
-    assert "10%" in plan["reason"]
+    assert "15%" in plan["reason"]
 
 
 def test_ruble_step_is_stepprice_over_minstep():

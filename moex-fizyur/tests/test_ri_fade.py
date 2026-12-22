@@ -51,7 +51,7 @@ def test_window_longer_than_40_minutes_does_not_enter():
     assert "40" in plan["reason"]
 
 
-def test_ten_percent_of_one_million_opens_rts():
+def test_fifteen_percent_of_one_million_opens_rts():
     fiz_long = [100000] + [100000 - 200 * i for i in range(1, 7)]
     fiz_short = [20000] * 7
     plan = build_plan(
@@ -62,7 +62,7 @@ def test_ten_percent_of_one_million_opens_rts():
         go=21814.82,
     )
     assert plan["action"] == "short"
-    assert plan["planned_lots"] == 4
+    assert plan["planned_lots"] == 6
     assert plan["can_take"] is True
 
 
