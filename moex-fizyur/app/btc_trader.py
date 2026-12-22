@@ -377,7 +377,7 @@ def status_payload(
         "telegram": telegram_notify.configured(),
         "updated": state.get("updated"),
         "log": list(state.get("log") or [])[-12:],
-        "note": "Общий виртуальный счёт Si, BT и SV. Paper по фейду закрытия физиков. Заявка на биржу не уходит.",
+        "note": "Общий виртуальный счёт Si, BT, SV и BR. Paper по фейду закрытия физиков. Заявка на биржу не уходит.",
     }
 
 
