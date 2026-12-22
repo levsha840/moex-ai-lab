@@ -207,7 +207,24 @@ SPOT_MAP: dict[str, tuple[str, float]] = {
     "EURRUBF": ("EUR_RUB__TOM", 1.0),
 }
 
-WATCHLIST_CORE = ["Si", "Eu", "BR", "GD", "MX", "RI", "GZ", "LK", "CNYRUBF", "USDRUBF", "IMOEXF", "GAZPF"]
+TRADED_TICKERS = ("Si", "BT", "SV", "BR", "RI", "SR")
+TRADED_NAMES = {
+    "Si": "USD/RUB",
+    "BT": "Bitcoin",
+    "SV": "Silver",
+    "BR": "Brent",
+    "RI": "RTS Index",
+    "SR": "Sber",
+}
+TRADED_FALLBACK_SECID = {
+    "Si": "SiH7",
+    "BT": "BTF7",
+    "SV": "SVH7",
+    "BR": "BRF7",
+    "RI": "RIH7",
+    "SR": "SRH7",
+}
+WATCHLIST_CORE = list(TRADED_TICKERS)
 CORR_TICKERS = ["Si", "Eu", "BR", "GD"]
 _LIVE_CACHE: dict[str, tuple[float, Any]] = {}
 _CLIENT: MoexClient | None = None
@@ -1003,89 +1020,33 @@ def sr_enable(enabled: bool = Query(default=True)) -> dict:
     return sr_trader.status_payload()
 
 
+def _traded_item(ticker: str, secid: str) -> dict[str, str]:
+    name = TRADED_NAMES[ticker]
+    return {"ticker": ticker, "name": name, "label": f"{name} ({ticker})", "secid": secid}
+
+
+def _traded_secid(client: MoexClient, ticker: str, fallback: str) -> str:
+    try:
+        if ticker == "Si":
+            return client.front_contract("Si")
+        return _tradable_secid(client, ticker)
+    except Exception:  # noqa: BLE001
+        return fallback
+
+
+def traded_instruments(client: MoexClient, found: dict[str, str] | None = None) -> list[dict[str, str]]:
+    """Picker list: only the six instruments the terminal trades."""
+    found = found or {}
+    items = []
+    for ticker in TRADED_TICKERS:
+        fallback = found.get(ticker) or TRADED_FALLBACK_SECID[ticker]
+        items.append(_traded_item(ticker, _traded_secid(client, ticker, fallback)))
+    return items
+
+
 @app.get("/api/instruments")
 def instruments() -> dict:
-    client = get_client()
-    try:
-        items = client.list_futoi_instruments()
-    except Exception as exc:  # noqa: BLE001
-        items = [
-            {"ticker": "Si", "name": "USD/RUB", "label": "USD/RUB (Si)", "secid": "SiU6"},
-            {"ticker": "BT", "name": "Bitcoin", "label": "Bitcoin (BT)", "secid": "BTF7"},
-            {"ticker": "Eu", "name": "EUR/RUB", "label": "EUR/RUB (Eu)", "secid": "EuU6"},
-            {"ticker": "CNY", "name": "CNY/RUB", "label": "CNY/RUB (CNY)", "secid": "CRU6"},
-            {"ticker": "BR", "name": "Brent", "label": "Brent (BR)", "secid": "BRF7"},
-            {"ticker": "SV", "name": "Silver", "label": "Silver (SV)", "secid": "SVH7"},
-            {"ticker": "GD", "name": "Gold", "label": "Gold (GD)", "secid": "GDU6"},
-            {"ticker": "MX", "name": "MOEX Index", "label": "MOEX Index (MX)", "secid": "MXU6"},
-            {"ticker": "RI", "name": "RTS Index", "label": "RTS Index (RI)", "secid": "RIH7"},
-            {"ticker": "SR", "name": "Sber", "label": "Sber (SR)", "secid": "SRH7"},
-        ]
-        return {"instruments": items, "count": len(items), "error": str(exc)}
-    for item in items:
-        if item.get("ticker") == "BT":
-            try:
-                item["secid"] = btc_trader.tradable_contract(client)
-            except Exception:  # noqa: BLE001
-                pass
-            item["name"] = "Bitcoin"
-            item["label"] = "Bitcoin (BT)"
-        if item.get("ticker") == "SV":
-            try:
-                item["secid"] = sv_trader.tradable_contract(client)
-            except Exception:  # noqa: BLE001
-                pass
-            item["name"] = "Silver"
-            item["label"] = "Silver (SV)"
-        if item.get("ticker") == "BR":
-            try:
-                item["secid"] = br_trader.tradable_contract(client)
-            except Exception:  # noqa: BLE001
-                pass
-            item["name"] = "Brent"
-            item["label"] = "Brent (BR)"
-        if item.get("ticker") == "RI":
-            try:
-                item["secid"] = ri_trader.tradable_contract(client)
-            except Exception:  # noqa: BLE001
-                pass
-            item["name"] = "RTS Index"
-            item["label"] = "RTS Index (RI)"
-        if item.get("ticker") == "SR":
-            try:
-                item["secid"] = sr_trader.tradable_contract(client)
-            except Exception:  # noqa: BLE001
-                pass
-            item["name"] = "Sber"
-            item["label"] = "Sber (SR)"
-    if not any(item.get("ticker") == "SV" for item in items):
-        secid = "SVH7"
-        try:
-            secid = sv_trader.tradable_contract(client)
-        except Exception:  # noqa: BLE001
-            pass
-        items.append({"ticker": "SV", "name": "Silver", "label": "Silver (SV)", "secid": secid})
-    if not any(item.get("ticker") == "BR" for item in items):
-        secid = "BRF7"
-        try:
-            secid = br_trader.tradable_contract(client)
-        except Exception:  # noqa: BLE001
-            pass
-        items.append({"ticker": "BR", "name": "Brent", "label": "Brent (BR)", "secid": secid})
-    if not any(item.get("ticker") == "RI" for item in items):
-        secid = "RIH7"
-        try:
-            secid = ri_trader.tradable_contract(client)
-        except Exception:  # noqa: BLE001
-            pass
-        items.append({"ticker": "RI", "name": "RTS Index", "label": "RTS Index (RI)", "secid": secid})
-    if not any(item.get("ticker") == "SR" for item in items):
-        secid = "SRH7"
-        try:
-            secid = sr_trader.tradable_contract(client)
-        except Exception:  # noqa: BLE001
-            pass
-        items.append({"ticker": "SR", "name": "Sber", "label": "Sber (SR)", "secid": secid})
+    items = traded_instruments(get_client())
     return {"instruments": items, "count": len(items)}
 
 
@@ -1590,7 +1551,7 @@ def watchlist() -> dict:
             ),
             "time": snap.get("time"),
         }
-    items = list(by_ticker.values())
+    items = [item for item in by_ticker.values() if item["ticker"] in TRADED_TICKERS]
     items.sort(key=lambda x: abs(int(x.get("yur_net") or 0)), reverse=True)
     core = [i for i in items if i["ticker"] in WATCHLIST_CORE]
     return {"count": len(items), "core": core, "all": items}

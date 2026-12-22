@@ -2175,12 +2175,18 @@
     netChart.subscribeCrosshairMove(p => onCrosshair(netChart, p));
     flowChart.subscribeCrosshairMove(p => onCrosshair(flowChart, p));
 
+    const TRADED = ["Si", "BT", "SV", "BR", "RI", "SR"];
     async function loadInstruments() {
       const data = await (await fetch("/api/instruments")).json();
-      state.instruments = data.instruments || [];
+      state.instruments = (data.instruments || []).filter(i => TRADED.includes(i.ticker));
+      if (!TRADED.includes(state.ticker)) {
+        state.ticker = "Si";
+        state.name = "USD/RUB";
+      }
       const cur = state.instruments.find(i=>i.ticker===state.ticker);
       if (cur) state.name = cur.name;
       updateSym();
+      syncUrl();
     }
     function renderPicker(filter="") {
       const q = filter.trim().toLowerCase();
