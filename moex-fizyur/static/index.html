@@ -1091,9 +1091,11 @@
         : "";
       const yur = rts && p.yur_long_close != null
         ? ` Юрики за 30 минут: закрыли лонг ${fmt(p.yur_long_close)}, шорт ${fmt(p.yur_short_close)}.`
-        : (p.d_yur_long != null)
-          ? ` Юрики на последнем срезе: лонг ${fmt(p.d_yur_long)}, шорт ${fmt(p.d_yur_short)}.`
-          : "";
+        : sber
+          ? ""
+          : (p.d_yur_long != null)
+            ? ` Юрики на последнем срезе: лонг ${fmt(p.d_yur_long)}, шорт ${fmt(p.d_yur_short)}.`
+            : "";
       const days = p.days_left != null ? ` До последнего дня контракта ${p.days_left} торг. дн.` : "";
       if (open && open.side) {
         const side = open.side === "short" ? "шорт" : "лонг";
