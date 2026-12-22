@@ -665,7 +665,7 @@ class MoexClient:
         "SV": "Silver",
         "MX": "MOEX Index",
         "RI": "RTS Index",
-        "SR": "SUGAR",
+        "SR": "Sber",
         "GZ": "GAZPROM",
         "LK": "LUKOIL",
         "MM": "MMK",
