@@ -51,6 +51,17 @@
     .ticket .buy { background:var(--long); color:#062214; border:none; font-weight:800; padding:.26rem .6rem; border-radius:6px; cursor:pointer; }
     .ticket .sell { background:var(--short); color:#fff; border:none; font-weight:800; padding:.26rem .6rem; border-radius:6px; cursor:pointer; }
     .note { color:var(--muted); font-size:.7rem; }
+    .analysis { display:none; padding:.45rem .7rem .55rem; border-bottom:1px solid var(--line); max-height:240px; overflow:auto; font:12px/1.4 system-ui,sans-serif; flex-shrink:0; background:#0e151c; }
+    .analysis.open { display:block; }
+    .analysis h4 { margin:0 0 .3rem; font:700 11px system-ui; color:var(--muted); }
+    .analysis .find { padding:.28rem 0; border-bottom:1px solid var(--line); }
+    .analysis .find b { display:block; color:var(--ink); font-size:.78rem; }
+    .analysis .find span { color:var(--muted); }
+    .analysis table { width:100%; border-collapse:collapse; font:12px/1.35 ui-monospace,monospace; margin-top:.35rem; }
+    .analysis th, .analysis td { padding:.16rem .28rem; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
+    .analysis th { color:var(--muted); font-weight:600; }
+    .analysis td.l, .analysis th.l { text-align:left; }
+    .analysis .up { color:var(--long); } .analysis .dn { color:var(--short); }
     .journal { display:none; grid-template-columns:1fr 1fr; gap:1rem; padding:.4rem .7rem .55rem; border-bottom:1px solid var(--line); max-height:160px; overflow:auto; font:12px/1.4 ui-monospace,monospace; flex-shrink:0; }
     .journal.open { display:grid; }
     .journal h4 { margin:0 0 .25rem; font:700 11px system-ui; color:var(--muted); }
@@ -379,8 +390,10 @@
     <span id="posLine">paper</span>
     <button class="tog" id="btnFlat">закрыть</button>
     <button class="tog" id="togJournal">журнал</button>
+    <button class="tog" id="togAnalysis">разбор</button>
     <span class="note" id="histBit"></span>
   </div>
+  <div class="analysis" id="analysis"><h4>Разбор сделок · правила не меняются</h4><div id="analysisBody">загрузка…</div></div>
   <div class="journal" id="journal">
     <div><h4>Сигналы</h4><div id="sigLog">пока пусто</div></div>
     <div><h4>Paper · ISS bid/ask, не биржа</h4><div id="fillLog">пока пусто</div></div>
@@ -1771,6 +1784,25 @@
       }
       refreshPaper().catch(() => {});
       if ($("journal")?.classList.contains("open")) renderJournal().catch(() => {});
+      if ($("analysis")?.classList.contains("open")) renderAnalysis().catch(() => {});
+    }
+    async function renderAnalysis() {
+      const el = $("analysisBody");
+      if (!el) return;
+      const res = await fetch("/api/trade-analysis");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || res.statusText);
+      const sum = data.summary || {};
+      const findings = (data.findings || []).map(f => `<div class="find"><b>${f.title || ""}</b><span>${f.text || ""}</span></div>`).join("");
+      const rows = (data.trades || []).slice().reverse().slice(0, 12).map(t => {
+        const net = Number(t.net_rub || 0);
+        const cls = net > 0 ? "up" : net < 0 ? "dn" : "";
+        const mae = t.mae_rub == null ? "—" : fmtPx(t.mae_rub);
+        const mfe = t.mfe_rub == null ? "—" : fmtPx(t.mfe_rub);
+        return `<tr><td class="l">${t.ticker || ""} ${t.side || ""}</td><td class="${cls}">${net>0?"+":""}${fmtPx(net)}</td><td>${mae}</td><td>${mfe}</td><td class="l">${t.exit_reason || ""}</td></tr>`;
+      }).join("");
+      const opens = (data.open_trades || []).map(t => `<div class="find"><b>${t.ticker || ""} ${t.secid || ""} · ${t.side || ""}</b><span>вход ${fmtPx(t.entry)} · худшая ${fmtPx(t.mae_rub)} ₽ · лучшая ${fmtPx(t.mfe_rub)} ₽</span></div>`).join("");
+      el.innerHTML = `<div class="find"><b>Закрыто ${data.closed || 0} · открыто ${data.open || 0} · пропусков ${data.skips || 0}</b><span>чистый результат закрытых ${fmtPx(sum.net_rub || 0)} ₽. ${data.note || ""}</span></div>${findings}${opens}${rows ? `<table><thead><tr><th class="l">сделка</th><th>итог</th><th>худшая</th><th>лучшая</th><th class="l">выход</th></tr></thead><tbody>${rows}</tbody></table>` : ""}`;
     }
     function mskTime(ts) {
       if (!ts) return "—";
@@ -2353,6 +2385,11 @@
       $("journal").classList.toggle("open");
       $("togJournal").classList.toggle("on", $("journal").classList.contains("open"));
       if ($("journal").classList.contains("open")) renderJournal().catch(() => {});
+    };
+    $("togAnalysis").onclick = () => {
+      $("analysis").classList.toggle("open");
+      $("togAnalysis").classList.toggle("on", $("analysis").classList.contains("open"));
+      if ($("analysis").classList.contains("open")) renderAnalysis().catch(showErr);
     };
     new ResizeObserver(() => { if (opt.last) drawPayoff(opt.last); }).observe($("payoff").parentElement);
     $("payoff").addEventListener("mousemove", (e) => {

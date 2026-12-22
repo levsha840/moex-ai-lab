@@ -29,6 +29,8 @@ from app.indicator import (
 from app.live import build_quote, forming_bar, today_from
 from app.moex_client import MoexClient
 from app import paper as paper_book
+from app import trade_analysis
+from app import trade_journal
 from app.options import (
     ConstructionIn,
     as_vol,
@@ -876,6 +878,11 @@ def _paper_store(ticker: str | None):
     return None
 
 
+@app.get("/api/trade-analysis")
+def trade_analysis_report() -> dict:
+    return trade_analysis.build_report()
+
+
 @app.get("/api/paper")
 def paper_account(ticker: str | None = Query(default=None)) -> dict:
     client = get_client()
@@ -941,6 +948,23 @@ def paper_order(body: PaperOrderIn) -> dict:
         )
 
     acc = paper_book.update_account(mutate, store=store)
+    fill = (acc.get("fills") or [{}])[-1]
+    trade_journal.record_fill(
+        ticker=ticker,
+        secid=secid,
+        side=side,
+        qty=body.qty,
+        price=float(px),
+        fee=fee,
+        stepprice=step,
+        realized=float(fill.get("realized") or 0),
+        context=trade_journal.market_context(
+            {},
+            {"bid": bid or None, "offer": offer or None, "last": last or None, "go": margin, "stepprice": step},
+            reason="ручная paper-сделка",
+            source="manual",
+        ),
+    )
     try:
         marks = _paper_marks(client, acc)
     except Exception:  # noqa: BLE001
