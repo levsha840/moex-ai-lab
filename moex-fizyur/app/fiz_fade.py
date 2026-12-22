@@ -8,7 +8,11 @@ ENTRY_CLOSE = 8000
 EXIT_CLOSE = 8000
 WINDOW = 12  # FUTOI snapshots, about 60 minutes
 EXPIRY_SKIP_DAYS = 5
-DEPOSIT_FRAC = 0.10
+DEPOSIT_FRAC = 0.15
+
+
+def deposit_frac_pct() -> int:
+    return int(round(DEPOSIT_FRAC * 100))
 
 
 def _i(value: Any) -> int:
@@ -136,7 +140,7 @@ def build_plan(
     elif near_expiry:
         reason = f"до экспирации {days_left} торг. дн., новый вход пропускаем"
     elif side and lots <= 0:
-        reason = "сигнал есть, но 10% депозита не хватает на 1 контракт"
+        reason = f"сигнал есть, но {deposit_frac_pct()}% депозита не хватает на 1 контракт"
     elif side:
         action = side
         closed_side = "лонг" if side == "short" else "шорт"
@@ -226,7 +230,7 @@ def live_payload(plan: dict[str, Any]) -> dict[str, Any]:
         "in_session": True,
         "score": None,
         "structure": "fiz_fade",
-        "unit": "фьючерс Si, 10% депозита",
+        "unit": f"фьючерс Si, {deposit_frac_pct()}% депозита",
         "planned_lots": plan.get("planned_lots"),
         "fiz_long_close": plan.get("fiz_long_close"),
         "fiz_short_close": plan.get("fiz_short_close"),

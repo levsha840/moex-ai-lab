@@ -6,6 +6,7 @@ from typing import Any
 
 from app.fiz_fade import (
     DEPOSIT_FRAC,
+    deposit_frac_pct,
     EXPIRY_SKIP_DAYS,
     WINDOW,
     fiz_close_window,
@@ -149,7 +150,7 @@ def build_plan(
     elif near_expiry:
         reason = f"до экспирации {days_left} торг. дн., новый вход пропускаем"
     elif side and lots <= 0:
-        reason = "сигнал есть, но 10% депозита не хватает на 1 контракт"
+        reason = f"сигнал есть, но {deposit_frac_pct()}% депозита не хватает на 1 контракт"
     elif side:
         action = side
         closed_side = "лонг" if side == "short" else "шорт"
@@ -199,7 +200,7 @@ def live_payload(plan: dict[str, Any]) -> dict[str, Any]:
         "in_session": True,
         "score": None,
         "structure": "btc_fade",
-        "unit": "фьючерс BT, 10% депозита",
+        "unit": f"фьючерс BT, {deposit_frac_pct()}% депозита",
         "planned_lots": plan.get("planned_lots"),
         "fiz_long_close": plan.get("fiz_long_close"),
         "fiz_short_close": plan.get("fiz_short_close"),

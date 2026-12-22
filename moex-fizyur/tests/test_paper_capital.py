@@ -6,7 +6,7 @@ def test_default_capital_is_one_million():
     assert DEFAULT_CAPITAL == 1_000_000
 
 
-def test_ten_percent_of_one_million_covers_each_front_contract():
+def test_fifteen_percent_of_one_million_covers_each_front_contract():
     equity = DEFAULT_CAPITAL
     assert lots_for_deposit(equity, 13_260.80) >= 1  # Si
     assert lots_for_deposit(equity, 969.71) >= 1  # BT
