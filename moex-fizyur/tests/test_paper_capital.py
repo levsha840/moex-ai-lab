@@ -12,6 +12,7 @@ def test_ten_percent_of_one_million_covers_each_front_contract():
     assert lots_for_deposit(equity, 969.71) >= 1  # BT
     assert lots_for_deposit(equity, 6_472.33) >= 1  # SV
     assert lots_for_deposit(equity, 15_919.54) >= 1  # BR
+    assert lots_for_deposit(equity, 21_814.82) >= 1  # RI
 
 
 def test_raising_capital_keeps_the_open_short(tmp_path):
