@@ -137,6 +137,7 @@ def test_closed_trade_review_is_sent_to_telegram_once(tmp_path, monkeypatch):
         return True
 
     monkeypatch.setattr("app.telegram_notify.send", fake_send)
+    monkeypatch.setattr("app.trade_analysis.refresh_week", lambda *args, **kwargs: None)
     record_fill(ticker="Si", secid="SiH7", side="sell", qty=1, price=84000, fee=4, stepprice=1, context={"reason": "вход"})
     record_fill(ticker="Si", secid="SiH7", side="buy", qty=1, price=83900, fee=4, stepprice=1, context={"reason": "выход"})
     assert len(sent) == 1

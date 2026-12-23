@@ -1841,7 +1841,24 @@
         sum.median_giveback_rub == null ? null : `медиана отката ${fmtPx(sum.median_giveback_rub)} ₽`,
         sum.median_slip_rub == null ? null : `медиана спреда ${fmtPx(sum.median_slip_rub)} ₽`,
       ].filter(Boolean).join(" · ");
-      el.innerHTML = `<div class="find"><b>Закрыто ${data.closed || 0} · открыто ${data.open || 0} · пропусков ${data.skips || 0}</b><span>чистый результат закрытых ${fmtPx(sum.net_rub || 0)} ₽${sumBits ? ` · ${sumBits}` : ""}. ${data.note || ""}</span></div>${findings}${groupTable("По бумагам", data.by_ticker)}${groupTable("По причине выхода", data.by_exit)}${groupTable("По силе сигнала", data.by_signal)}${groupTable("По сроку до экспирации", data.by_days)}${opens ? `<h5>Открытые</h5>${opens}` : ""}${skips ? `<h5>Пропуски</h5>${skips}` : ""}${rows ? `<h5>Карточки</h5><table><thead><tr><th class="l">сделка</th><th>итог</th><th>худшая</th><th>лучшая</th><th>откат</th><th>спред</th><th>ФУТОИ</th><th>срок</th><th class="l">выход</th></tr></thead><tbody>${rows}</tbody></table>` : ""}`;
+      const week = data.week || {};
+      const weekBits = [
+        week.pre_n ? `до входа медиана ${fmtPx(week.median_pre_net_rub)} ₽ по ${week.pre_n}` : null,
+        week.post_n ? `после выхода медиана ${fmtPx(week.median_post_net_rub)} ₽ по ${week.post_n}` : null,
+        week.post_watching ? `после выхода ещё смотрим ${week.post_watching}` : null,
+      ].filter(Boolean).join(" · ");
+      const weekPath = (block, waiting) => {
+        if (!block || !block.ok) return waiting;
+        const tail = block.watching ? " · ещё идёт" : block.complete ? "" : " · неполное";
+        return `${fmtPx(block.net_rub)} ₽ · лучшая ${fmtPx(block.best_rub)} · худшая ${fmtPx(block.worst_rub)}${tail}`;
+      };
+      const weeks = (data.trades || []).slice().reverse().slice(0, 12).map(t => {
+        return `<div class="find"><b>${t.ticker || ""} ${t.side || ""} · ${t.secid || ""}</b><span>7 дней до входа: ${weekPath(t.pre_week, "свечей пока нет")} · 7 дней после выхода: ${weekPath(t.post_week, "наблюдение ещё не записано")}</span></div>`;
+      }).join("");
+      const openWeeks = (data.open_trades || []).map(t => {
+        return `<div class="find"><b>${t.ticker || ""} ${t.secid || ""} · открыта</b><span>7 дней до входа: ${weekPath(t.pre_week, "свечей пока нет")}</span></div>`;
+      }).join("");
+      el.innerHTML = `<div class="find"><b>Закрыто ${data.closed || 0} · открыто ${data.open || 0} · пропусков ${data.skips || 0}</b><span>чистый результат закрытых ${fmtPx(sum.net_rub || 0)} ₽${sumBits ? ` · ${sumBits}` : ""}${weekBits ? ` · ${weekBits}` : ""}. ${data.note || ""}</span></div>${findings}${groupTable("По бумагам", data.by_ticker)}${groupTable("По причине выхода", data.by_exit)}${groupTable("По силе сигнала", data.by_signal)}${groupTable("По сроку до экспирации", data.by_days)}${opens ? `<h5>Открытые</h5>${opens}` : ""}${openWeeks || weeks ? `<h5>Окно 7 дней</h5>${openWeeks}${weeks}` : ""}${skips ? `<h5>Пропуски</h5>${skips}` : ""}${rows ? `<h5>Карточки</h5><table><thead><tr><th class="l">сделка</th><th>итог</th><th>худшая</th><th>лучшая</th><th>откат</th><th>спред</th><th>ФУТОИ</th><th>срок</th><th class="l">выход</th></tr></thead><tbody>${rows}</tbody></table>` : ""}`;
     }
     function mskTime(ts) {
       if (!ts) return "—";

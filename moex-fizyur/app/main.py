@@ -31,6 +31,7 @@ from app.moex_client import MoexClient
 from app import paper as paper_book
 from app import trade_analysis
 from app import trade_journal
+from app import trade_week
 from app.options import (
     ConstructionIn,
     as_vol,
@@ -123,6 +124,7 @@ def _start_combo_trader() -> None:
     br_trader.start_background()
     ri_trader.start_background()
     sr_trader.start_background()
+    trade_week.start_background()
     trade_analysis.publish_review()
 
 
@@ -134,6 +136,7 @@ def _stop_combo_trader() -> None:
     br_trader.stop_background()
     ri_trader.stop_background()
     sr_trader.stop_background()
+    trade_week.stop_background()
 
 
 def _oi_asset(ticker: str) -> str:
@@ -881,7 +884,7 @@ def _paper_store(ticker: str | None):
 
 @app.get("/api/trade-analysis")
 def trade_analysis_report() -> dict:
-    return trade_analysis.build_report()
+    return trade_analysis.build_report(client=get_client())
 
 
 @app.get("/api/paper")
