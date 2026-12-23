@@ -413,7 +413,9 @@ def _loop() -> None:
 
     while not _STOP.is_set():
         try:
-            trade_analysis.refresh_week(get_client())
+            client = get_client()
+            trade_analysis.refresh_week(client)
+            trade_analysis.trade_journal.rebuild_paths(client)
         except Exception:  # noqa: BLE001
             pass
         _STOP.wait(REFRESH_SEC)

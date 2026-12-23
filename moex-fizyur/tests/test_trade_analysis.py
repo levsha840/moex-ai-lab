@@ -78,6 +78,67 @@ def test_journal_keeps_path_and_does_not_change_rules(tmp_path, monkeypatch):
     assert "Входы пропускались из‑за ГО" in titles
 
 
+def test_legacy_open_card_keeps_fill_time_and_fee(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    account = {
+        "positions": {
+            "SiH7": {"ticker": "Si", "secid": "SiH7", "qty": 11, "avg": 83644, "stepprice": 1},
+        },
+        "fills": [
+            {"ts": "2026-12-23T14:05:34+00:00", "secid": "SiH7", "ticker": "Si", "side": "buy", "qty": 11, "price": 83644, "realized": 0, "fee": 42.35},
+        ],
+    }
+    from app.trade_journal import seed_legacy, load_open
+
+    seed_legacy(account)
+    card = load_open()["Si:SiH7"]
+    assert card["entry_ts"] == "2026-12-23T14:05:34+00:00"
+    assert card["entry_fee"] == 42.35
+
+
+def test_seeded_close_restores_entry_fee_and_hold(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from app import trade_journal
+
+    trade_journal.seed_legacy(
+        {
+            "positions": {"SiH7": {"ticker": "Si", "qty": 11, "avg": 83699, "stepprice": 1}},
+            "fills": [
+                {"ts": "2026-12-23T07:15:28+00:00", "secid": "SiH7", "ticker": "Si", "side": "sell", "qty": 11, "price": 83699, "realized": 0, "fee": 42.35},
+            ],
+        }
+    )
+    # Simulate the old seed that stamped "now" and a zero entry fee.
+    opened = trade_journal.load_open()
+    opened["Si:SiH7"]["entry_ts"] = "2026-12-23T07:46:51+00:00"
+    opened["Si:SiH7"]["entry_fee"] = 0
+    trade_journal._write_json(trade_journal.open_path(), opened)
+    trade_journal.record_fill(
+        ticker="Si",
+        secid="SiH7",
+        side="buy",
+        qty=11,
+        price=83351,
+        fee=42.35,
+        stepprice=1,
+        realized=3828,
+        context={"reason": "юрики закрыли лонг от 8 000"},
+    )
+    account = {
+        "positions": {},
+        "fills": [
+            {"ts": "2026-12-23T07:15:28+00:00", "secid": "SiH7", "ticker": "Si", "side": "sell", "qty": 11, "price": 83699, "realized": 0, "fee": 42.35},
+            {"ts": "2026-12-23T09:35:27+00:00", "secid": "SiH7", "ticker": "Si", "side": "buy", "qty": 11, "price": 83351, "realized": 3828, "fee": 42.35},
+        ],
+    }
+    report = build_report(account)
+    trade = report["trades"][0]
+    assert trade["entry_ts"] == "2026-12-23T07:15:28+00:00"
+    assert trade["fees"] == 84.7
+    assert trade["net_rub"] == 3743.3
+    assert trade["hold_sec"] == 8400 - 1
+
+
 def test_legacy_paper_fills_are_paired_without_a_path(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     account = {

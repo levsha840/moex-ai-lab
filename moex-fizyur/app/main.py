@@ -1668,9 +1668,12 @@ def watchlist() -> dict:
             "conflict": conflict,
             "tone": tone,
             "title_ru": (
-                "толпа лонг, юрики шорт → идея вниз" if tone == "bear"
-                else "толпа шорт, юрики лонг → идея вверх" if tone == "bull"
-                else "нет конфликта"
+                f"физ {fiz_net:+d} · юр {yur_net:+d} · "
+                + (
+                    "толпа лонг, юрики шорт" if tone == "bear"
+                    else "толпа шорт, юрики лонг" if tone == "bull"
+                    else "нет конфликта"
+                )
             ),
             "time": snap.get("time"),
         }
