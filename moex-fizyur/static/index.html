@@ -58,6 +58,7 @@
     .analysis .find { padding:.28rem 0; border-bottom:1px solid var(--line); }
     .analysis .find b { display:block; color:var(--ink); font-size:.78rem; }
     .analysis .find span { color:var(--muted); }
+    .analysis .table-wrap { overflow-x:auto; -webkit-overflow-scrolling:touch; }
     .analysis table { width:100%; border-collapse:collapse; font:12px/1.35 ui-monospace,monospace; margin-top:.35rem; }
     .analysis th, .analysis td { padding:.16rem .28rem; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
     .analysis th { color:var(--muted); font-weight:600; }
@@ -80,7 +81,9 @@
     .account-dock .acct-meta { color:var(--muted); font-size:.72rem; font-family:ui-monospace,monospace; }
     .account-dock .acct-grid { display:grid; grid-template-columns:minmax(220px,.9fr) minmax(0,1.3fr); gap:.55rem 1rem; }
     .account-dock h4 { margin:0 0 .2rem; font:700 11px system-ui; color:var(--muted); }
+    .account-dock .table-wrap { overflow-x:auto; -webkit-overflow-scrolling:touch; }
     .account-dock table { width:100%; border-collapse:collapse; font:12px/1.35 ui-monospace,monospace; }
+    .account-dock .pos-card { display:none; }
     .account-dock th, .account-dock td { padding:.16rem .28rem; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
     .account-dock th { color:var(--muted); font-weight:600; }
     .account-dock td.l, .account-dock th.l { text-align:left; }
@@ -274,7 +277,7 @@
     .cr-legend i { display:inline-block; width:12px; height:3px; border-radius:1px; margin-right:.28rem; vertical-align:middle; }
     /* —— mobile —— */
     @media (max-width: 820px) {
-      html, body { height:100%; height:100dvh; }
+      html, body { height:auto; min-height:100%; min-height:100dvh; overflow-y:auto; }
       body { padding-bottom:env(safe-area-inset-bottom, 0); }
       .toolbar {
         gap:.35rem .3rem; padding:.4rem .5rem;
@@ -292,7 +295,13 @@
       .volf { order:3; }
       .chk { order:3; }
       #openOpt, #togDock, #togMore { order:4; }
-      #ohlc, #livePill, .legend .hint { display:none; }
+      #ohlc { display:inline; font-size:.78rem; max-width:46vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      #livePill { display:inline; }
+      .legend .hint { display:none; }
+      .account-dock table.desk-table { display:none; }
+      .account-dock .pos-card { display:block; padding:.28rem 0; border-bottom:1px solid var(--line); font:12px/1.35 ui-monospace,monospace; }
+      .account-dock .pos-card .pnl { float:right; }
+      body.more-on .legend, body.desk-on .legend { display:none; }
       #status { max-width:100%; order:20; flex:1 1 100%; white-space:normal; font-size:.68rem; line-height:1.3; }
       .spacer { display:none; }
       .legend { padding:.2rem .5rem; gap:.3rem .6rem; font-size:.7rem; }
@@ -305,12 +314,16 @@
         display:flex; width:100%; max-height:28vh; border-left:none;
         border-top:1px solid var(--line); order:2;
       }
-      .chart-col { order:1; min-height:0; flex:1 1 auto; }
-      .charts-stack { min-height:0; flex:1 1 auto; }
-      .account-dock { max-height:34vh; }
+      .layout { flex:0 0 auto; }
+      .chart-col { order:1; min-height:320px; flex:0 0 auto; width:100%; }
+      .charts-stack { min-height:320px; width:100%; }
+      .charts { min-height:320px; flex:1 1 auto; width:100%; min-width:0; }
+      .chart-wrap, #chartPrice { min-height:320px; width:100%; height:320px; }
+      .account-dock { max-height:none; }
       .account-dock .acct-grid { grid-template-columns:1fr; }
       .analysis.open { max-height:42dvh; -webkit-overflow-scrolling:touch; }
       .analysis table { font-size:11px; }
+      .journal.open { grid-template-columns:1fr; max-height:34dvh; }
       #barTip {
         min-width:0; width:min(96vw,420px); max-width:96vw;
         left:2vw !important; font-size:10px;
@@ -344,8 +357,10 @@
     </div>
     <div id="tfGroup" style="display:flex;gap:.12rem;flex-wrap:wrap"></div>
     <span class="px" id="ohlc" title="">—</span>
-    <button class="primary" id="openOpt" title="Опционная конструкция · O" hidden>Опцион</button>
+    <button class="primary" id="openOpt" title="Опционная конструкция · O">Опцион</button>
     <button class="tog on" id="togDock" title="Выводы справа">Выводы</button>
+    <button class="tog" id="togJournalTop" title="Журнал paper-сделок">Журнал</button>
+    <button class="tog" id="togAnalysisTop" title="Разбор сделок">Разбор</button>
     <span class="spacer"></span>
     <span class="pill" id="livePill">…</span>
     <button class="tog" id="togMore" title="Доп. панели">Ещё</button>
@@ -398,7 +413,7 @@
   </div>
   <div class="analysis" id="analysis"><h4>Разбор сделок · правила не меняются</h4><div id="analysisBody">загрузка…</div></div>
   <div class="journal" id="journal">
-    <div><h4>Сигналы</h4><div id="sigLog">пока пусто</div></div>
+    <div><h4>Авто и сигналы</h4><div id="sigLog">пока пусто</div></div>
     <div><h4>Paper · ISS bid/ask, не биржа</h4><div id="fillLog">пока пусто</div></div>
   </div>
   <div id="banner"></div>
@@ -598,6 +613,8 @@
     const volSeries = priceChart.addHistogramSeries({
       priceFormat:{ type:"volume" }, priceScaleId:"",
       color:"rgba(125,211,252,.25)",
+      lastValueVisible: false,
+      priceLineVisible: false,
     });
     volSeries.priceScale().applyOptions({ scaleMargins:{ top:0.8, bottom:0 } });
     const fizNet = netChart.addLineSeries({
@@ -792,7 +809,7 @@
         if (state.loading && next === state.tf) return;
         state.tf = next;
         renderTf();
-        clearChartPending();
+        beginInstrumentLoad();
         load().catch(showErr);
       });
     }
@@ -811,7 +828,41 @@
         candleSeries.setMarkers([]);
         clearWallLines();
       } catch (_) {}
-      $("status").textContent = `загрузка ${state.tf}…`;
+      $("status").textContent = `загрузка ${state.ticker} · ${state.tf}…`;
+    }
+    function clearQuotePending() {
+      state.data = null;
+      state.live = null;
+      state.signal = null;
+      state.comboStatus = null;
+      state.comboPlan = null;
+      if ($("ohlc")) $("ohlc").textContent = "—";
+      if ($("livePill")) { $("livePill").textContent = "…"; $("livePill").className = "pill"; }
+      if ($("bbo")) $("bbo").textContent = "";
+      if ($("btnBuy")) $("btnBuy").textContent = "Купить";
+      if ($("btnSell")) $("btnSell").textContent = "Продать";
+      if ($("posLine")) $("posLine").textContent = "загрузка…";
+      if ($("sigBadge")) { $("sigBadge").className = "sig wait"; $("sigBadge").textContent = "загрузка"; }
+      if ($("tradeVerdict")) { $("tradeVerdict").className = "verdict wait"; $("tradeVerdict").textContent = "загрузка"; }
+      if ($("tradeMeta")) $("tradeMeta").textContent = `загрузка ${state.ticker}`;
+      ["deskVerdict","deskPx","deskFizPct","deskYur"].forEach(id => { if ($(id)) $(id).textContent = "…"; });
+      ["deskAsOf","deskPxSub","deskFizSub","deskYurSub"].forEach(id => { if ($(id)) $(id).textContent = "загрузка"; });
+      state.desk = null;
+      const card = $("decisionCard");
+      if (card) {
+        card.className = "decision wait";
+        card.innerHTML = `<div class="now">загрузка ${state.ticker}</div><div class="row">Ждём свечи и котировку этой бумаги.</div>`;
+      }
+      if ($("meta")) $("meta").innerHTML = `<div class="side-note">загрузка ${state.ticker}…</div>`;
+      if ($("deskSide")) $("deskSide").innerHTML = "";
+      if ($("detail")) $("detail").innerHTML = "";
+      if ($("sigWhy")) $("sigWhy").textContent = "";
+    }
+    function beginInstrumentLoad() {
+      stopLive();
+      state.loading = true;
+      clearChartPending();
+      clearQuotePending();
     }
     function syncUrl() {
       const q = new URLSearchParams({ ticker:state.ticker, tf:state.tf, day:$("day").value, history:state.history, view:state.view, chart:state.chartMode });
@@ -847,6 +898,7 @@
     }
     function openOptWin() {
       state.view = "options";
+      if ($("optUnder")) $("optUnder").textContent = state.ticker;
       $("optWin").classList.add("open");
       syncUrl();
       loadOptions().catch(showErr);
@@ -891,6 +943,7 @@
       $("view-chart").classList.add("hidden");
       $("view-crisis").classList.remove("hidden");
       $("openCrisis").classList.add("on");
+      $("view-crisis").scrollTop = 0;
       syncUrl();
       loadCrisis().catch(showErr);
     }
@@ -1080,8 +1133,13 @@
     function paintTradeStrip() {
       renderDecision();
     }
+    function paperOpen() {
+      const pos = ((state.paper && state.paper.positions) || []).find(p => p.ticker === state.ticker && Number(p.qty));
+      if (!pos) return null;
+      return { side: Number(pos.qty) > 0 ? "long" : "short", entry: pos.avg, lots: Math.abs(Number(pos.qty)) };
+    }
     function comboDecision(status, plan) {
-      const open = status && status.open;
+      const open = (status && status.open) || paperOpen();
       const p = plan || {};
       const lots = open ? Number(open.lots || 0) : Number(p.planned_lots || 0);
       const fracPct = Math.round(Number(p.deposit_frac || 0.15) * 100);
@@ -1580,12 +1638,13 @@
         if (t == null) continue;
         const entry = m.kind === "entry";
         const short = m.side === "short";
+        const phone = window.matchMedia("(max-width: 820px)").matches;
         const mark = {
           time: t,
           position: entry ? (short ? "aboveBar" : "belowBar") : "aboveBar",
           color: entry ? (short ? "#ef5350" : "#26a69a") : "#94a3b8",
           shape: entry ? (short ? "arrowDown" : "arrowUp") : "square",
-          text: entry ? (short ? "вход шорт" : "вход лонг") : (m.label || "выход"),
+          text: phone ? "" : (entry ? (short ? "вход шорт" : "вход лонг") : (m.label || "выход")),
         };
         const prev = byT.get(t);
         // One marker per candle: entry wins over exit.
@@ -1632,7 +1691,10 @@
       const last = q.last ?? c?.close;
       const cls = (q.change != null ? q.change >= 0 : (c && c.close >= c.open)) ? "up" : "dn";
       $("ohlc").className = "px " + cls;
-      $("ohlc").textContent = `${fmtPx(last)}  O ${fmtPx(q.open ?? c?.open)} H ${fmtPx(q.high ?? c?.high)} L ${fmtPx(q.low ?? c?.low)}`;
+      const phone = window.matchMedia("(max-width: 820px)").matches;
+      $("ohlc").textContent = phone
+        ? fmtPx(last)
+        : `${fmtPx(last)}  O ${fmtPx(q.open ?? c?.open)} H ${fmtPx(q.high ?? c?.high)} L ${fmtPx(q.low ?? c?.low)}`;
     }
 
     function renderLiveHud(q) {
@@ -1714,10 +1776,16 @@
     }
 
     async function pollLive() {
+      const reqTicker = state.ticker;
+      const reqTf = state.tf;
+      const seq = state.loadSeq;
+      if (state.loading) return;
       try {
-        const res = await fetch(`/api/live/${encodeURIComponent(state.ticker)}?tf=${state.tf}`);
+        const res = await fetch(`/api/live/${encodeURIComponent(reqTicker)}?tf=${reqTf}`);
         const q = await res.json();
         if (!res.ok) throw new Error(q.detail || res.statusText);
+        if (state.loading || seq !== state.loadSeq || state.ticker !== reqTicker || state.tf !== reqTf) return;
+        if (q.ticker && q.ticker !== reqTicker) return;
         renderLiveHud(q);
         applyLiveBar(q.bar);
         const thr = state.data?.cluster_threshold;
@@ -1728,6 +1796,7 @@
         } else $("status").textContent = liveBit + (noDelta ? " · Delta: нет tradestats" : "");
         if ($("optWin").classList.contains("open") && opt.legs.length) maybeRecalcOpt(q);
       } catch (e) {
+        if (state.loading || state.ticker !== reqTicker) return;
         $("livePill").textContent = "нет тика";
         $("livePill").className = "pill closed";
       }
@@ -1776,13 +1845,22 @@
       if (sig?.can_take && sig.planned_lots && $("lotQty")) $("lotQty").value = String(sig.planned_lots);
     }
     async function pollSignal() {
+      const reqTicker = state.ticker;
+      const reqTf = state.tf;
+      const seq = state.loadSeq;
+      if (state.loading) {
+        refreshPaper().catch(() => {});
+        return;
+      }
       try {
-        const res = await fetch(`/api/futoi/live/${encodeURIComponent(state.ticker)}?tf=${state.tf}`);
+        const res = await fetch(`/api/futoi/live/${encodeURIComponent(reqTicker)}?tf=${reqTf}`);
         const sig = await res.json();
         if (!res.ok) throw new Error(sig.detail || res.statusText);
+        if (state.loading || seq !== state.loadSeq || state.ticker !== reqTicker || state.tf !== reqTf) return;
         renderSignalBadge(sig);
         mergeLiveMarker(sig);
       } catch (e) {
+        if (state.loading || state.ticker !== reqTicker) return;
         renderSignalBadge({ ok: false, can_take: false, reason: e.message || "нет ФУТОИ" });
       }
       refreshPaper().catch(() => {});
@@ -1810,7 +1888,7 @@
           const give = g.median_giveback_rub == null ? "—" : fmtPx(g.median_giveback_rub);
           return `<tr><td class="l">${name}</td><td>${g.n || 0}</td><td class="${cls}">${net>0?"+":""}${fmtPx(net)}</td><td>${win}</td><td>${give}</td></tr>`;
         }).join("");
-        return `<h5>${title}</h5><table><thead><tr><th class="l">группа</th><th>сделок</th><th>итог</th><th>прибыльных</th><th>медиана отката</th></tr></thead><tbody>${body}</tbody></table>`;
+        return `<h5>${title}</h5><div class="table-wrap"><table><thead><tr><th class="l">группа</th><th>сделок</th><th>итог</th><th>прибыльных</th><th>медиана отката</th></tr></thead><tbody>${body}</tbody></table></div>`;
       };
       const futoi = t => {
         const close = t.signal_close == null ? null : t.signal_close;
@@ -1831,7 +1909,9 @@
       }).join("");
       const opens = (data.open_trades || []).map(t => {
         const signal = t.fiz_long_close == null && t.fiz_short_close == null ? "сигнал не записан" : `ФУТОИ ${t.fiz_long_close ?? "—"} / ${t.fiz_short_close ?? "—"}`;
-        return `<div class="find"><b>${t.ticker || ""} ${t.secid || ""} · ${t.side || ""}</b><span>вход ${fmtPx(t.entry)} · худшая ${fmtPx(t.mae_rub)} ₽ · лучшая ${fmtPx(t.mfe_rub)} ₽ · ${signal}${t.days_left == null ? "" : ` · до экспирации ${t.days_left} дн`}</span></div>`;
+        const fee = t.entry_fee == null ? "—" : fmtPx(t.entry_fee);
+        const opened = t.entry_ts ? mskTime(t.entry_ts) : "время входа не записано";
+        return `<div class="find"><b>${t.ticker || ""} ${t.secid || ""} · ${t.side || ""}</b><span>вход ${fmtPx(t.entry)} · ${opened} · комиссия ${fee} ₽ · худшая ${fmtPx(t.mae_rub)} ₽ · лучшая ${fmtPx(t.mfe_rub)} ₽ · ${signal}${t.days_left == null ? "" : ` · до экспирации ${t.days_left} дн`}</span></div>`;
       }).join("");
       const skips = (data.skip_groups || []).map(s => `<div class="find"><b>${s.reason || "пропуск"}</b><span>${s.n || 0}</span></div>`).join("");
       const sumBits = [
@@ -1858,7 +1938,7 @@
       const openWeeks = (data.open_trades || []).map(t => {
         return `<div class="find"><b>${t.ticker || ""} ${t.secid || ""} · открыта</b><span>7 дней до входа: ${weekPath(t.pre_week, "свечей пока нет")}</span></div>`;
       }).join("");
-      el.innerHTML = `<div class="find"><b>Закрыто ${data.closed || 0} · открыто ${data.open || 0} · пропусков ${data.skips || 0}</b><span>чистый результат закрытых ${fmtPx(sum.net_rub || 0)} ₽${sumBits ? ` · ${sumBits}` : ""}${weekBits ? ` · ${weekBits}` : ""}. ${data.note || ""}</span></div>${findings}${groupTable("По бумагам", data.by_ticker)}${groupTable("По причине выхода", data.by_exit)}${groupTable("По силе сигнала", data.by_signal)}${groupTable("По сроку до экспирации", data.by_days)}${opens ? `<h5>Открытые</h5>${opens}` : ""}${openWeeks || weeks ? `<h5>Окно 7 дней</h5>${openWeeks}${weeks}` : ""}${skips ? `<h5>Пропуски</h5>${skips}` : ""}${rows ? `<h5>Карточки</h5><table><thead><tr><th class="l">сделка</th><th>итог</th><th>худшая</th><th>лучшая</th><th>откат</th><th>спред</th><th>ФУТОИ</th><th>срок</th><th class="l">выход</th></tr></thead><tbody>${rows}</tbody></table>` : ""}`;
+      el.innerHTML = `<div class="find"><b>Закрыто ${data.closed || 0} · открыто ${data.open || 0} · пропусков ${data.skips || 0}</b><span>чистый результат закрытых ${fmtPx(sum.net_rub || 0)} ₽${sumBits ? ` · ${sumBits}` : ""}${weekBits ? ` · ${weekBits}` : ""}. ${data.note || ""}</span></div>${findings}${groupTable("По бумагам", data.by_ticker)}${groupTable("По причине выхода", data.by_exit)}${groupTable("По силе сигнала", data.by_signal)}${groupTable("По сроку до экспирации", data.by_days)}${opens ? `<h5>Открытые</h5>${opens}` : ""}${openWeeks || weeks ? `<h5>Окно 7 дней</h5>${openWeeks}${weeks}` : ""}${skips ? `<h5>Пропуски</h5>${skips}` : ""}${rows ? `<h5>Карточки</h5><div class="table-wrap"><table><thead><tr><th class="l">сделка</th><th>итог</th><th>худшая</th><th>лучшая</th><th>откат</th><th>спред</th><th>ФУТОИ</th><th>срок</th><th class="l">выход</th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}`;
     }
     function mskTime(ts) {
       if (!ts) return "—";
@@ -1879,7 +1959,7 @@
       const tradeEl = $("acctTrades");
       const positions = acc.positions || [];
       if (posEl) {
-        posEl.innerHTML = positions.length ? `<table><thead><tr>
+        posEl.innerHTML = positions.length ? `<div class="table-wrap"><table class="desk-table"><thead><tr>
           <th class="l">инструмент</th><th>сторона</th><th>кол-во</th><th>вход</th><th>сейчас</th><th>P&L</th>
         </tr></thead><tbody>${positions.map(p => {
           const side = p.qty > 0 ? "лонг" : "шорт";
@@ -1887,11 +1967,16 @@
           const cls = pnl >= 0 ? "up" : "dn";
           const kind = p.kind === "option" ? "опц" : "fut";
           return `<tr><td class="l">${kind} ${p.secid || p.ticker || ""}</td><td>${side}</td><td>${Math.abs(p.qty)}</td><td>${fmtPx(p.avg)}</td><td>${fmtPx(p.last)}</td><td class="${cls}">${pnl>=0?"+":""}${fmtPx(pnl)}</td></tr>`;
-        }).join("")}</tbody></table>` : `<div class="empty">нет открытых позиций</div>`;
+        }).join("")}</tbody></table></div>${positions.map(p => {
+          const side = p.qty > 0 ? "лонг" : "шорт";
+          const pnl = Number(p.upnl || 0);
+          const cls = pnl >= 0 ? "up" : "dn";
+          return `<div class="pos-card"><span class="pnl ${cls}">${pnl>=0?"+":""}${fmtPx(pnl)} ₽</span>${p.secid || p.ticker || ""} · ${side} ${Math.abs(p.qty)}<br>вход ${fmtPx(p.avg)} · сейчас ${fmtPx(p.last)}</div>`;
+        }).join("")}` : `<div class="empty">нет открытых позиций</div>`;
       }
       if (tradeEl) {
         const fills = (acc.fills || []).slice().reverse();
-        tradeEl.innerHTML = fills.length ? `<table><thead><tr>
+        tradeEl.innerHTML = fills.length ? `<div class="table-wrap"><table class="desk-table"><thead><tr>
           <th class="l">время МСК</th><th class="l">сделка</th><th>кол-во</th><th>цена</th><th>результат</th>
         </tr></thead><tbody>${fills.slice(0, 24).map(f => {
           const side = f.side === "buy" ? "покупка" : "продажа";
@@ -1899,24 +1984,38 @@
           const cls = realized > 0 ? "up" : realized < 0 ? "dn" : "";
           const kind = f.kind === "option" ? "опц" : "fut";
           return `<tr><td class="l">${mskTime(f.ts)}</td><td class="l">${side} ${kind} ${f.secid || f.ticker || ""}</td><td>${f.qty}</td><td>${fmtPx(f.price)}</td><td class="${cls}">${realized ? ((realized>0?"+":"") + fmtPx(realized)) : "—"}</td></tr>`;
-        }).join("")}</tbody></table>` : `<div class="empty">сделок пока нет</div>`;
+        }).join("")}</tbody></table></div>${fills.slice(0, 12).map(f => {
+          const side = f.side === "buy" ? "покупка" : "продажа";
+          const realized = Number(f.realized || 0);
+          const cls = realized > 0 ? "up" : realized < 0 ? "dn" : "";
+          return `<div class="pos-card"><span class="pnl ${cls}">${realized ? ((realized>0?"+":"") + fmtPx(realized)) : "—"}</span>${mskTime(f.ts)} · ${side} ${f.qty} ${f.secid || f.ticker || ""} @ ${fmtPx(f.price)}</div>`;
+        }).join("")}` : `<div class="empty">сделок пока нет</div>`;
       }
-      state.comboStatus = tr;
-      renderDecision();
+      if (!state.loading) {
+        state.comboStatus = tr;
+        renderDecision();
+      }
     }
     async function refreshPaper() {
-      const statusUrl = state.ticker === "BT" ? "/api/btc/status" : state.ticker === "SV" ? "/api/sv/status" : state.ticker === "BR" ? "/api/br/status" : state.ticker === "RI" ? "/api/ri/status" : state.ticker === "SR" ? "/api/sr/status" : "/api/combo/status";
+      const reqTicker = state.ticker;
+      const statusUrl = reqTicker === "BT" ? "/api/btc/status" : reqTicker === "SV" ? "/api/sv/status" : reqTicker === "BR" ? "/api/br/status" : reqTicker === "RI" ? "/api/ri/status" : reqTicker === "SR" ? "/api/sr/status" : "/api/combo/status";
       const [paperRes, comboRes] = await Promise.all([
         fetch("/api/paper"),
         fetch(statusUrl).catch(() => null),
       ]);
       const data = await paperRes.json();
       if (!paperRes.ok) return;
+      if (state.ticker !== reqTicker) return;
       state.paper = data;
       let combo = null;
       if (comboRes && comboRes.ok) combo = await comboRes.json().catch(() => null);
+      if (state.ticker !== reqTicker) return;
       renderAccountDock(data, combo);
-      const pos = (data.positions || []).find(p => p.ticker === state.ticker || p.secid === state.data?.secid);
+      if (state.loading) {
+        $("posLine").textContent = "загрузка…";
+        return;
+      }
+      const pos = (data.positions || []).find(p => p.ticker === reqTicker);
       if (!pos) {
         $("posLine").textContent = `вирт. счёт ${fmtPx(data.equity)} ₽ · нет позиции`;
         return;
@@ -1953,16 +2052,36 @@
       const sigEl = $("sigLog"), fillEl = $("fillLog");
       if (!sigEl || !fillEl) return;
       try {
-        const [sigRes, paper] = await Promise.all([
+        const statusUrls = ["/api/combo/status", "/api/btc/status", "/api/sv/status", "/api/br/status", "/api/ri/status", "/api/sr/status"];
+        const [sigRes, paper, ...statusRows] = await Promise.all([
           fetch("/api/signals").then(r => r.json()),
           state.paper ? Promise.resolve(state.paper) : fetch("/api/paper").then(r => r.json()),
+          ...statusUrls.map(url => fetch(url).then(r => r.json()).catch(() => null)),
         ]);
         if (paper && !state.paper) state.paper = paper;
         const ideas = (sigRes.ideas || []).slice().reverse();
-        sigEl.innerHTML = ideas.slice(0, 16).map(i => {
+        const autoRows = [];
+        statusRows.forEach(row => {
+          if (!row) return;
+          const who = row.ticker || row.name || "";
+          if (row.last_error) autoRows.push({ ts: row.updated || "", text: `${who} ошибка · ${row.last_error}`.trim() });
+          const logged = (row.log || []).slice().reverse();
+          logged.forEach(item => {
+            autoRows.push({ ts: item.ts || "", text: `${who} ${item.msg || item.text || ""}`.trim() });
+          });
+          if (!logged.length && row.last_action) {
+            autoRows.push({ ts: row.updated || "", text: `${who} ${row.last_action}`.trim() });
+          }
+        });
+        const ideaHtml = ideas.slice(0, 8).map(i => {
           const t = String(i.ts || "").replace("T", " ").slice(0, 16);
           return `<div class="row">${t} ${i.ticker || ""} ${i.title || ""} · ${i.score ?? "—"}</div>`;
-        }).join("") || "пока пусто";
+        }).join("");
+        const autoHtml = autoRows.slice(0, 16).map(i => {
+          const t = String(i.ts || "").replace("T", " ").slice(0, 16);
+          return `<div class="row">${t} ${i.text}</div>`;
+        }).join("");
+        sigEl.innerHTML = (autoHtml + ideaHtml) || "пока пусто";
         const fills = ((paper && paper.fills) || []).slice().reverse();
         fillEl.innerHTML = fills.slice(0, 16).map(f => {
           const t = String(f.ts || "").replace("T", " ").slice(0, 16);
@@ -2066,7 +2185,7 @@
       state.loadAbort = new AbortController();
       state.loading = true;
       renderTf();
-      $("status").textContent = `загрузка ${reqTf}…`;
+      $("status").textContent = `загрузка ${reqTicker} · ${reqTf}…`;
       $("load").disabled = true;
       stopLive();
       const daysParam = state.history==="auto" ? "" : `&days=${state.history}`;
@@ -2127,7 +2246,9 @@
         if (state.dockOn) loadDesk(true).catch(() => {});
         relayoutCharts();
         requestAnimationFrame(() => { showRecent(); relayoutCharts(); });
+        if (seq === state.loadSeq) state.loading = false;
         startLive();
+        refreshPaper().catch(() => {});
         const thr = data.cluster_threshold;
         const noDelta = state.chartMode === "delta" && !(data.series?.delta || []).length;
         const barSec = candles.length >= 2 ? candles[candles.length-1].time - candles[candles.length-2].time : null;
@@ -2308,6 +2429,7 @@
       $("symList").querySelectorAll(".pick").forEach(btn => btn.onclick = () => {
         state.ticker = btn.dataset.ticker; state.name = btn.dataset.name; updateSym(); closePicker();
         opt.seriesCode = null; opt.legs = []; opt.last = null;
+        beginInstrumentLoad();
         load().catch(showErr);
         if (state.view === "options") loadOptions().catch(showErr);
       });
@@ -2416,7 +2538,7 @@
       if (tf) {
         state.tf = tf.id;
         renderTf();
-        clearChartPending();
+        beginInstrumentLoad();
         load().catch(showErr);
       }
     });
@@ -2437,11 +2559,43 @@
     refreshPaper().catch(() => {});
     setInterval(() => { refreshPaper().catch(() => {}); }, 15000);
     $("takeSignal").onclick = () => takeSignal().catch(showErr);
-    $("togJournal").onclick = () => {
-      $("journal").classList.toggle("open");
-      $("togJournal").classList.toggle("on", $("journal").classList.contains("open"));
-      if ($("journal").classList.contains("open")) renderJournal().catch(() => {});
-    };
+    function setJournalOpen(on) {
+      $("journal").classList.toggle("open", on);
+      $("togJournal").classList.toggle("on", on);
+      if ($("togJournalTop")) $("togJournalTop").classList.toggle("on", on);
+      if (on) {
+        state.tradeOn = true;
+        setAnalysisOpen(false);
+        if (window.matchMedia("(max-width: 820px)").matches) {
+          state.moreOn = false;
+          state.deskOn = false;
+        }
+        applyChrome();
+        renderJournal().catch(() => {});
+        $("journal").scrollIntoView({ block: "nearest" });
+        relayoutCharts();
+      }
+    }
+    function setAnalysisOpen(on) {
+      $("analysis").classList.toggle("open", on);
+      $("togAnalysis").classList.toggle("on", on);
+      if ($("togAnalysisTop")) $("togAnalysisTop").classList.toggle("on", on);
+      if (on) {
+        state.tradeOn = true;
+        setJournalOpen(false);
+        if (window.matchMedia("(max-width: 820px)").matches) {
+          state.moreOn = false;
+          state.deskOn = false;
+        }
+        applyChrome();
+        renderAnalysis().catch(showErr);
+        $("analysis").scrollIntoView({ block: "nearest" });
+        relayoutCharts();
+      }
+      fitAnalysis();
+    }
+    $("togJournal").onclick = () => setJournalOpen(!$("journal").classList.contains("open"));
+    if ($("togJournalTop")) $("togJournalTop").onclick = () => setJournalOpen(!$("journal").classList.contains("open"));
     function fitAnalysis() {
       const panel = $("analysis");
       if (!panel) return;
@@ -2452,13 +2606,13 @@
       const top = panel.getBoundingClientRect().top;
       panel.style.maxHeight = Math.max(180, window.innerHeight - top - 8) + "px";
     }
-    $("togAnalysis").onclick = () => {
-      $("analysis").classList.toggle("open");
-      $("togAnalysis").classList.toggle("on", $("analysis").classList.contains("open"));
+    $("togAnalysis").onclick = () => setAnalysisOpen(!$("analysis").classList.contains("open"));
+    if ($("togAnalysisTop")) $("togAnalysisTop").onclick = () => setAnalysisOpen(!$("analysis").classList.contains("open"));
+    window.addEventListener("resize", () => {
       fitAnalysis();
-      if ($("analysis").classList.contains("open")) renderAnalysis().catch(showErr);
-    };
-    window.addEventListener("resize", fitAnalysis);
+      if (state.data) candleSeries.setMarkers(markers());
+      relayoutCharts();
+    });
     new ResizeObserver(() => { if (opt.last) drawPayoff(opt.last); }).observe($("payoff").parentElement);
     $("payoff").addEventListener("mousemove", (e) => {
       const g = opt.geom, tip = $("payoffTip");

@@ -26,6 +26,7 @@ class MoexClient:
         self.password = (password or os.getenv("MOEX_PASSWORD") or "").strip() or None
         raw_tok = algopack_token if algopack_token is not None else os.getenv("MOEX_ALGOPACK_TOKEN")
         self.algopack_token = self._clean_token(raw_tok)
+        self.timeout = float(timeout)
         timeout_cfg = httpx.Timeout(timeout, connect=25.0)
         self._client = httpx.Client(timeout=timeout_cfg, follow_redirects=True)
         self._insecure_client = httpx.Client(timeout=timeout_cfg, follow_redirects=True, verify=False)
@@ -165,7 +166,7 @@ class MoexClient:
                     req_url,
                     params=params,
                     headers=headers,
-                    timeout=request_timeout if request_timeout is not None else None,
+                    timeout=request_timeout if request_timeout is not None else self.timeout,
                 )
                 # Stale ALGOPACK → fall back to passport once
                 if resp.status_code == 401 and use_algo and self.login and self.password:
@@ -175,8 +176,14 @@ class MoexClient:
                     use_algo = False
                     continue
                 resp.raise_for_status()
-                return resp.json()
-            except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
+                try:
+                    payload = resp.json()
+                except ValueError as exc:
+                    raise ValueError(f"ISS вернул не JSON ({resp.status_code})") from exc
+                if not isinstance(payload, dict):
+                    raise ValueError("ISS вернул пустой ответ")
+                return payload
+            except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError, ValueError) as exc:
                 last = exc
                 if isinstance(exc, httpx.HTTPStatusError):
                     code = exc.response.status_code

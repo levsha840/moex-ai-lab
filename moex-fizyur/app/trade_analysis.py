@@ -37,6 +37,14 @@ def _legacy_fills(account: dict[str, Any], events: list[dict[str, Any]]) -> list
         for event in events
         if event.get("kind") in ("entry", "exit")
     }
+    journaled_ts = set()
+    for event in events:
+        if event.get("ts"):
+            journaled_ts.add((str(event.get("secid") or ""), str(event.get("ts"))[:19]))
+        trade = event.get("trade") if isinstance(event.get("trade"), dict) else {}
+        for stamp in (trade.get("entry_ts"), trade.get("exit_ts")):
+            if stamp:
+                journaled_ts.add((str(trade.get("secid") or event.get("secid") or ""), str(stamp)[:19]))
     books: dict[str, list[dict[str, Any]]] = defaultdict(list)
     closed = []
     for fill in account.get("fills") or []:
@@ -46,7 +54,8 @@ def _legacy_fills(account: dict[str, Any], events: list[dict[str, Any]]) -> list
             int(fill.get("qty") or 0),
             round(float(fill.get("price") or 0), 4),
         )
-        if key in journaled:
+        stamp = (str(fill.get("secid") or ""), str(fill.get("ts") or "")[:19])
+        if key in journaled or stamp in journaled_ts:
             continue
         secid = str(fill.get("secid") or "")
         side = str(fill.get("side") or "")
@@ -510,12 +519,16 @@ def refresh_week(client: Any, account: dict[str, Any] | None = None) -> None:
 
 def build_report(account: dict[str, Any] | None = None, client: Any | None = None) -> dict[str, Any]:
     account = account or paper_book.load_account()
+    trade_journal.seed_legacy(account)
     if client is not None:
         try:
             refresh_week(client, account)
         except Exception:  # noqa: BLE001
             pass
-    trade_journal.seed_legacy(account)
+        try:
+            trade_journal.rebuild_paths(client, account)
+        except Exception:  # noqa: BLE001
+            pass
     events = trade_journal.load_events()
     closed = [_enrich(row) for row in _closed_trades(events)]
     legacy = _legacy_fills(account, events)
