@@ -123,6 +123,7 @@ def _start_combo_trader() -> None:
     br_trader.start_background()
     ri_trader.start_background()
     sr_trader.start_background()
+    trade_analysis.publish_review()
 
 
 @app.on_event("shutdown")
@@ -528,7 +529,7 @@ def _telegram_setup_html(body: str) -> str:
 @app.get("/setup/telegram", response_class=HTMLResponse)
 def telegram_setup_page() -> str:
     if telegram_notify.configured():
-        return _telegram_setup_html("<p class='ok'>Бот уже подключён. Сигналы входа и выхода будут приходить в Telegram.</p>")
+        return _telegram_setup_html("<p class='ok'>Бот уже подключён. Сигналы входа, выхода и разбор сделок будут приходить в Telegram.</p>")
     status = "<p class='hint'>Токен в этот чат не нужен. Вставьте его только в форму ниже.</p>"
     return _telegram_setup_html(
         status

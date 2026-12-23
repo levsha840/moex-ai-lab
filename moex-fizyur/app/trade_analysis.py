@@ -1,12 +1,20 @@
 """Deep read of paper trade cards. Findings are hypotheses, not rule changes."""
 from __future__ import annotations
 
+import json
 from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 from statistics import median
 from typing import Any
 
 from app import paper as paper_book
+from app import telegram_notify
 from app import trade_journal
+from app.paths import data_file
+
+MSK = timezone(timedelta(hours=3))
+TG_STATE = "trade_review_tg.json"
+TG_LIMIT = 3900
 
 
 def _closed_trades(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -416,3 +424,140 @@ def build_report(account: dict[str, Any] | None = None) -> dict[str, Any]:
         "skip_rows": skips[-20:],
         "note": "Разбор paper-сделок. Правила входа и выхода этим отчётом не меняются.",
     }
+
+
+def _rub(value: Any) -> str:
+    if value is None or value == "":
+        return "—"
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    sign = "+" if number > 0 else ""
+    return f"{sign}{number:.0f} ₽"
+
+
+def review_text(report: dict[str, Any] | None = None, closed: dict[str, Any] | None = None) -> str:
+    report = report or build_report()
+    summary = report.get("summary") or {}
+    lines = [
+        "Разбор сделок",
+        "Правила входа и выхода не меняются.",
+        "",
+    ]
+    if closed:
+        side = "лонг" if closed.get("side") == "long" else "шорт" if closed.get("side") == "short" else str(closed.get("side") or "")
+        lines.append(f"Закрыта {closed.get('ticker') or ''} {side} {closed.get('secid') or ''}".strip())
+        lines.append(
+            f"итог {_rub(closed.get('net_rub'))} · худшая {_rub(closed.get('mae_rub'))} · лучшая {_rub(closed.get('mfe_rub'))} · откат {_rub(closed.get('giveback_rub'))}"
+        )
+        if closed.get("exit_reason"):
+            lines.append(f"выход: {closed.get('exit_reason')}")
+        signal = closed.get("signal_close")
+        threshold = closed.get("threshold")
+        if signal is not None:
+            lines.append(f"ФУТОИ на входе {signal}" + (f" / порог {threshold}" if threshold is not None else ""))
+        lines.append("")
+    lines.append(
+        f"Закрыто {report.get('closed') or 0} · открыто {report.get('open') or 0} · пропусков {report.get('skips') or 0}"
+    )
+    lines.append(f"чистый результат закрытых {_rub(summary.get('net_rub') or 0)}")
+    for finding in report.get("findings") or []:
+        title = str(finding.get("title") or "").strip()
+        text = str(finding.get("text") or "").strip()
+        if title:
+            lines.append("")
+            lines.append(title)
+        if text:
+            lines.append(text)
+    by_ticker = report.get("by_ticker") or {}
+    if by_ticker:
+        lines.append("")
+        lines.append("По бумагам")
+        for ticker, stats in by_ticker.items():
+            lines.append(f"{ticker}: {stats.get('n') or 0} сделок, {_rub(stats.get('net_rub'))}")
+    for card in report.get("open_trades") or []:
+        side = "лонг" if card.get("side") == "long" else "шорт" if card.get("side") == "short" else str(card.get("side") or "")
+        lines.append(
+            f"открыта {card.get('ticker') or ''} {card.get('secid') or ''} {side}: худшая {_rub(card.get('mae_rub'))}, лучшая {_rub(card.get('mfe_rub'))}"
+        )
+    lines.append("")
+    lines.append("Бумажный счёт. Заявка на биржу не уходит.")
+    lines.append(telegram_notify.TERMINAL_URL)
+    text = "\n".join(lines).strip()
+    if len(text) > TG_LIMIT:
+        text = text[: TG_LIMIT - 1].rstrip() + "…"
+    return text
+
+
+def _tg_state() -> dict[str, Any]:
+    path = data_file(TG_STATE)
+    if not path.exists():
+        return {"sent": [], "pending": []}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"sent": [], "pending": []}
+    if not isinstance(data, dict):
+        return {"sent": [], "pending": []}
+    data.setdefault("sent", [])
+    data.setdefault("pending", [])
+    return data
+
+
+def _save_tg_state(state: dict[str, Any]) -> None:
+    path = data_file(TG_STATE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    state["sent"] = list(state.get("sent") or [])[-80:]
+    state["pending"] = list(state.get("pending") or [])[-20:]
+    path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _deliver(key: str, text: str) -> bool:
+    state = _tg_state()
+    sent = [str(item) for item in state.get("sent") or []]
+    pending = [item for item in state.get("pending") or [] if isinstance(item, dict)]
+    if key in sent:
+        return True
+    if not telegram_notify.configured():
+        return False
+    ok = telegram_notify.send(text)
+    pending = [item for item in pending if str(item.get("key") or "") != key]
+    if ok:
+        sent.append(key)
+    else:
+        pending.append({"key": key, "text": text})
+    state["sent"] = sent
+    state["pending"] = pending
+    _save_tg_state(state)
+    return ok
+
+
+def flush_review() -> None:
+    state = _tg_state()
+    pending = [item for item in state.get("pending") or [] if isinstance(item, dict)]
+    for item in pending:
+        key = str(item.get("key") or "")
+        text = str(item.get("text") or "")
+        if key and text:
+            _deliver(key, text)
+
+
+def notify_closed(trade: dict[str, Any]) -> None:
+    """Send the same review the terminal shows, after a paper trade closes."""
+    try:
+        flush_review()
+        key = f"exit:{trade.get('secid')}:{trade.get('entry_ts')}:{trade.get('exit_ts')}"
+        _deliver(key, review_text(closed=trade))
+    except Exception:  # noqa: BLE001
+        return
+
+
+def publish_review() -> None:
+    """Send the current review once per Moscow day, and retry a failed send."""
+    try:
+        flush_review()
+        day = datetime.now(MSK).date().isoformat()
+        _deliver(f"review-day:{day}", review_text())
+    except Exception:  # noqa: BLE001
+        return

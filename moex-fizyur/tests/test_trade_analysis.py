@@ -1,4 +1,4 @@
-from app.trade_analysis import build_report
+from app.trade_analysis import build_report, notify_closed, publish_review, review_text
 from app.trade_journal import note_skip, record_fill, watch_price
 
 
@@ -93,3 +93,56 @@ def test_legacy_paper_fills_are_paired_without_a_path(tmp_path, monkeypatch):
     assert trade["legacy"] is True
     assert trade["mae_rub"] is None
     assert trade["net_rub"] == 1590
+
+
+def test_review_text_repeats_the_terminal_findings(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    record_fill(
+        ticker="Si",
+        secid="SiH7",
+        side="sell",
+        qty=2,
+        price=84000,
+        fee=8,
+        stepprice=1,
+        context={"reason": "физики закрыли лонг", "fiz_long_close": 8100, "threshold": 8000, "mid": 84000},
+    )
+    watch_price(ticker="Si", secid="SiH7", price=83800, stepprice=1)
+    record_fill(
+        ticker="Si",
+        secid="SiH7",
+        side="buy",
+        qty=2,
+        price=84100,
+        fee=8,
+        stepprice=1,
+        context={"reason": "юрики закрыли", "mid": 84100},
+    )
+    text = review_text()
+    assert "Разбор сделок" in text
+    assert "Правила входа и выхода не меняются" in text
+    assert "Закрыто 1" in text
+    assert "Выборка ещё короткая" in text
+    assert "Заявка на биржу не уходит" in text
+
+
+def test_closed_trade_review_is_sent_to_telegram_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    sent: list[str] = []
+
+    def fake_send(text: str) -> bool:
+        sent.append(text)
+        return True
+
+    monkeypatch.setattr("app.telegram_notify.send", fake_send)
+    record_fill(ticker="Si", secid="SiH7", side="sell", qty=1, price=84000, fee=4, stepprice=1, context={"reason": "вход"})
+    record_fill(ticker="Si", secid="SiH7", side="buy", qty=1, price=83900, fee=4, stepprice=1, context={"reason": "выход"})
+    assert len(sent) == 1
+    assert "Разбор сделок" in sent[0]
+    assert "Закрыта Si шорт SiH7" in sent[0]
+    publish_review()
+    publish_review()
+    assert len(sent) == 2
+    assert sent[1].startswith("Разбор сделок")

@@ -147,8 +147,9 @@ def record_fill(
     context: dict[str, Any] | None = None,
 ) -> None:
     """Record an entry or an exit. Safe to call after the paper fill is saved."""
+    closed = None
     try:
-        _record_fill(
+        closed = _record_fill(
             ticker=ticker,
             secid=secid,
             side=side,
@@ -161,6 +162,13 @@ def record_fill(
         )
     except Exception:  # noqa: BLE001
         return
+    if closed:
+        try:
+            from app import trade_analysis
+
+            trade_analysis.notify_closed(closed)
+        except Exception:  # noqa: BLE001
+            return
 
 
 def _record_fill(**kwargs) -> None:
@@ -219,6 +227,7 @@ def _record_fill(**kwargs) -> None:
             opened[key] = _open_card(event)
         _append(event)
         _write_json(open_path(), opened)
+        return event.get("trade") if closing else None
 
 
 def _open_card(event: dict[str, Any]) -> dict[str, Any]:
