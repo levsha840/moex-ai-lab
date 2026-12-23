@@ -309,6 +309,8 @@
       .charts-stack { min-height:0; flex:1 1 auto; }
       .account-dock { max-height:34vh; }
       .account-dock .acct-grid { grid-template-columns:1fr; }
+      .analysis.open { max-height:42dvh; -webkit-overflow-scrolling:touch; }
+      .analysis table { font-size:11px; }
       #barTip {
         min-width:0; width:min(96vw,420px); max-width:96vw;
         left:2vw !important; font-size:10px;
@@ -1791,8 +1793,11 @@
       const el = $("analysisBody");
       if (!el) return;
       const res = await fetch("/api/trade-analysis");
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || res.statusText);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        el.textContent = data.detail || "разбор не загрузился";
+        throw new Error(data.detail || res.statusText);
+      }
       const sum = data.summary || {};
       const findings = (data.findings || []).map(f => `<div class="find"><b>${f.title || ""}</b><span>${f.text || ""}</span></div>`).join("");
       const groupTable = (title, groups) => {
@@ -2420,11 +2425,23 @@
       $("togJournal").classList.toggle("on", $("journal").classList.contains("open"));
       if ($("journal").classList.contains("open")) renderJournal().catch(() => {});
     };
+    function fitAnalysis() {
+      const panel = $("analysis");
+      if (!panel) return;
+      if (!panel.classList.contains("open")) {
+        panel.style.maxHeight = "";
+        return;
+      }
+      const top = panel.getBoundingClientRect().top;
+      panel.style.maxHeight = Math.max(180, window.innerHeight - top - 8) + "px";
+    }
     $("togAnalysis").onclick = () => {
       $("analysis").classList.toggle("open");
       $("togAnalysis").classList.toggle("on", $("analysis").classList.contains("open"));
+      fitAnalysis();
       if ($("analysis").classList.contains("open")) renderAnalysis().catch(showErr);
     };
+    window.addEventListener("resize", fitAnalysis);
     new ResizeObserver(() => { if (opt.last) drawPayoff(opt.last); }).observe($("payoff").parentElement);
     $("payoff").addEventListener("mousemove", (e) => {
       const g = opt.geom, tip = $("payoffTip");
