@@ -13,6 +13,7 @@ from app.indicator import pivot_futoi_snapshots
 from app.timeutil import msk_now
 from app import paper as paper_book
 from app import telegram_notify
+from app import trade_journal
 from app.paths import data_file
 
 STATE_PATH = data_file("btc_trader.json")
@@ -145,7 +146,7 @@ def _fill_price(side: str, bid: float | None, offer: float | None, last: float |
     return bid or last or offer
 
 
-def _paper_fill(*, secid: str, side: str, qty: int, price: float, fee: float, margin: float, stepprice: float) -> None:
+def _paper_fill(*, secid: str, side: str, qty: int, price: float, fee: float, margin: float, stepprice: float, context: dict[str, Any] | None = None) -> None:
     def mutate(acc: dict[str, Any]) -> dict[str, Any]:
         return paper_book.apply_fill(
             acc,
@@ -160,7 +161,19 @@ def _paper_fill(*, secid: str, side: str, qty: int, price: float, fee: float, ma
             kind="future",
         )
 
-    paper_book.update_account(mutate)
+    acc = paper_book.update_account(mutate)
+    fill = (acc.get("fills") or [{}])[-1]
+    trade_journal.record_fill(
+        ticker=TICKER,
+        secid=secid,
+        side=side,
+        qty=qty,
+        price=price,
+        fee=fee,
+        stepprice=stepprice,
+        realized=float(fill.get("realized") or 0),
+        context=context,
+    )
 
 
 def _expiry(sec: dict[str, Any]) -> str | None:
@@ -293,7 +306,7 @@ def plan_now(client: Any, *, force: bool = False) -> tuple[dict[str, Any], dict[
     return plan, mkt, marked
 
 
-def _close_all(client: Any, reason: str, fee_one: float, stepprice: float) -> str:
+def _close_all(client: Any, reason: str, fee_one: float, stepprice: float, context: dict[str, Any] | None = None) -> str:
     acc = load_account()
     notes = []
     for secid, pos in list((acc.get("positions") or {}).items()):
@@ -305,16 +318,16 @@ def _close_all(client: Any, reason: str, fee_one: float, stepprice: float) -> st
         side = "sell" if int(pos["qty"]) > 0 else "buy"
         snap = client.contract_snapshot(secid)
         md = snap.get("marketdata") or {}
-        px = _fill_price(
-            side,
-            float(md.get("BID") or 0) or None,
-            float(md.get("OFFER") or 0) or None,
-            float(md.get("LAST") or pos.get("avg") or 0) or None,
-        )
+        bid = float(md.get("BID") or 0) or None
+        offer = float(md.get("OFFER") or 0) or None
+        last = float(md.get("LAST") or pos.get("avg") or 0) or None
+        px = _fill_price(side, bid, offer, last)
         if not px:
             notes.append(f"{secid}: нет цены")
             continue
-        _paper_fill(secid=secid, side=side, qty=qty, price=float(px), fee=fee_one * qty, margin=0, stepprice=stepprice)
+        fill_ctx = dict(context or {})
+        fill_ctx.update({"reason": reason, "bid": bid, "offer": offer, "last": last, "source": "auto"})
+        _paper_fill(secid=secid, side=side, qty=qty, price=float(px), fee=fee_one * qty, margin=0, stepprice=stepprice, context=fill_ctx)
         notes.append(f"{side} {qty} {secid} @ {px:.0f}")
     return reason + (": " + ", ".join(notes) if notes else "")
 
@@ -339,7 +352,16 @@ def _enter(state: dict[str, Any], plan: dict[str, Any], mkt: dict[str, Any], equ
         return f"ГО {lots * go:.0f} больше свободного equity {free:.0f}"
     fee_one = float(mkt.get("fee_one") or FEE_FALLBACK)
     step = float(mkt.get("stepprice") or STEP_FALLBACK)
-    _paper_fill(secid=str(mkt["secid"]), side=fut_side, qty=lots, price=float(px), fee=fee_one * lots, margin=go, stepprice=step)
+    _paper_fill(
+        secid=str(mkt["secid"]),
+        side=fut_side,
+        qty=lots,
+        price=float(px),
+        fee=fee_one * lots,
+        margin=go,
+        stepprice=step,
+        context=trade_journal.market_context(plan, mkt, reason=str(plan.get("reason") or "вход"), source="auto", equity=equity, free=free),
+    )
     state["open"] = {
         "side": plan["action"],
         "entry": px,
@@ -386,15 +408,24 @@ def step(client: Any) -> dict[str, Any]:
     state = load_state()
     positions = paper_book.own_positions(marked, TICKER)
     open_pos = state.get("open")
+    if positions:
+        held = positions[0]
+        trade_journal.watch_price(
+            ticker=TICKER,
+            secid=str(held.get("secid") or mkt.get("secid") or ""),
+            price=float(held.get("last") or mkt.get("last") or 0) or None,
+            stepprice=float(held.get("stepprice") or mkt.get("stepprice") or STEP_FALLBACK),
+        )
     if not state.get("enabled"):
         return status_payload(state, plan=plan, marked=marked)
 
     held_secid = str((open_pos or {}).get("secid") or (positions[0].get("secid") if positions else "") or "")
     step = float(mkt.get("stepprice") or STEP_FALLBACK)
     fee = float(mkt.get("fee_one") or FEE_FALLBACK)
+    exit_ctx = trade_journal.market_context(plan, mkt, reason="выход", source="auto")
     if positions and held_secid and held_secid != str(mkt["secid"]):
         held_side = str((open_pos or {}).get("side") or "")
-        msg = _close_all(client, "смена контракта", fee, step)
+        msg = _close_all(client, "смена контракта", fee, step, exit_ctx)
         state["open"] = None
         state["last_signal_time"] = str(plan.get("systime") or plan.get("snapshot_time") or state.get("last_signal_time") or "")
         _log(state, msg)
@@ -407,7 +438,7 @@ def step(client: Any) -> dict[str, Any]:
 
     if positions and plan.get("action") == "exit":
         held_side = str((open_pos or {}).get("side") or _open_side(state, positions) or "")
-        msg = _close_all(client, str(plan.get("reason") or "выход"), fee, step)
+        msg = _close_all(client, str(plan.get("reason") or "выход"), fee, step, exit_ctx)
         state["open"] = None
         state["last_signal_time"] = str(plan.get("systime") or plan.get("snapshot_time") or state.get("last_signal_time") or "")
         _log(state, msg)
@@ -428,6 +459,13 @@ def step(client: Any) -> dict[str, Any]:
     if opened_now:
         _log(state, entered)
     else:
+        if entered and plan.get("action") in ("long", "short"):
+            trade_journal.note_skip(
+                ticker=TICKER,
+                signal_time=str(plan.get("systime") or plan.get("snapshot_time") or ""),
+                reason=entered,
+                plan=plan,
+            )
         wait_msg = entered or str(plan.get("reason") or "жду закрытие физиков")
         if state.get("last_action") != wait_msg:
             _log(state, wait_msg)
