@@ -10,6 +10,7 @@ from typing import Any
 from app import paper as paper_book
 from app import telegram_notify
 from app import trade_journal
+from app import trade_week
 from app.paths import data_file
 
 MSK = timezone(timedelta(hours=3))
@@ -373,6 +374,7 @@ def _findings(
                 "text": f"Сейчас открыто карточек: {len(open_cards)}. Пока позиция жива, журнал обновляет худшую и лучшую точку.",
             }
         )
+    findings.extend(_week_findings(closed))
     if not findings:
         findings.append(
             {
@@ -383,8 +385,136 @@ def _findings(
     return findings
 
 
-def build_report(account: dict[str, Any] | None = None) -> dict[str, Any]:
+def _week_value(trade: dict[str, Any], which: str, field: str = "net_rub") -> float | None:
+    block = trade.get(which) or {}
+    if not isinstance(block, dict) or not block.get("ok"):
+        return None
+    return _num(block.get(field))
+
+
+def _week_summary(closed: list[dict[str, Any]]) -> dict[str, Any]:
+    pre = [v for v in (_week_value(t, "pre_week") for t in closed) if v is not None]
+    post_done = [
+        t for t in closed
+        if (t.get("post_week") or {}).get("ok") and (t.get("post_week") or {}).get("complete")
+    ]
+    post = [v for v in (_week_value(t, "post_week") for t in post_done) if v is not None]
+    watching = sum(1 for t in closed if (t.get("post_week") or {}).get("watching"))
+    wins = [t for t in closed if float(t.get("net_rub") or 0) > 0]
+    losses = [t for t in closed if float(t.get("net_rub") or 0) <= 0]
+    win_pre = [v for v in (_week_value(t, "pre_week") for t in wins) if v is not None]
+    loss_pre = [v for v in (_week_value(t, "pre_week") for t in losses) if v is not None]
+    continued = [v for v in post if v > 0]
+    reversed_ = [v for v in post if v < 0]
+    return {
+        "pre_n": len(pre),
+        "pre_complete": sum(1 for t in closed if (t.get("pre_week") or {}).get("complete")),
+        "post_n": len(post),
+        "post_watching": watching,
+        "median_pre_net_rub": _median(pre),
+        "median_post_net_rub": _median(post),
+        "median_pre_win_rub": _median(win_pre),
+        "median_pre_loss_rub": _median(loss_pre),
+        "continued_after_exit": len(continued),
+        "reversed_after_exit": len(reversed_),
+    }
+
+
+def _week_findings(closed: list[dict[str, Any]]) -> list[dict[str, str]]:
+    findings = []
+    if not closed:
+        return findings
+    week = _week_summary(closed)
+    pre_n = int(week.get("pre_n") or 0)
+    if pre_n == 0:
+        findings.append(
+            {
+                "title": "Окно 7 дней до входа ещё не записано",
+                "text": "Разбор ждёт свечи того же контракта. Правила входа и выхода от этого наблюдения не меняются.",
+            }
+        )
+        return findings
+    findings.append(
+        {
+            "title": "Рынок за 7 дней до входа",
+            "text": (
+                f"Путь до входа есть у {pre_n} из {len(closed)} закрытых карточек, полные 7 дней у {week.get('pre_complete') or 0}. "
+                f"Медиана хода в сторону сделки до входа {_rub(week.get('median_pre_net_rub'))}. "
+                "Это наблюдение за рынком до входа."
+            ),
+        }
+    )
+    win_pre = week.get("median_pre_win_rub")
+    loss_pre = week.get("median_pre_loss_rub")
+    if win_pre is not None and loss_pre is not None and len(closed) >= 4:
+        findings.append(
+            {
+                "title": "До входа прибыльные и убыточные шли по-разному",
+                "text": (
+                    f"Медиана 7 дней до входа у прибыльных {_rub(win_pre)}, у убыточных {_rub(loss_pre)}. "
+                    "Разницу можно проверять только на новой выборке. Текущие правила остаются."
+                ),
+            }
+        )
+    watching = int(week.get("post_watching") or 0)
+    post_n = int(week.get("post_n") or 0)
+    if watching:
+        findings.append(
+            {
+                "title": "После выхода наблюдение ещё идёт",
+                "text": f"У {watching} закрытых карточек 7 дней после выхода ещё не закончились. Итог этого окна появится позже.",
+            }
+        )
+    if post_n:
+        findings.append(
+            {
+                "title": "Рынок за 7 дней после выхода",
+                "text": (
+                    f"Полное окно после выхода есть у {post_n} " + ("карточки" if post_n == 1 else "карточек") + ". "
+                    f"Медиана хода в сторону бывшей сделки {_rub(week.get('median_post_net_rub'))}. "
+                    f"После выхода рынок продолжил сторону сделки в {week.get('continued_after_exit') or 0} случаях "
+                    f"и развернулся в {week.get('reversed_after_exit') or 0}. "
+                    "Это наблюдение за уже закрытой сделкой. Выход остаётся текущим."
+                ),
+            }
+        )
+    short = [
+        t for t in closed
+        if (t.get("pre_week") or {}).get("ok") and not (t.get("pre_week") or {}).get("complete")
+    ]
+    if short:
+        findings.append(
+            {
+                "title": "У части сделок нет полных 7 дней того же контракта",
+                "text": f"Таких карточек {len(short)}. Рядом с экспирацией или у нового контракта окно короче, и его нельзя сравнивать с полными 7 днями.",
+            }
+        )
+    return findings
+
+
+def refresh_week(client: Any, account: dict[str, Any] | None = None) -> None:
+    """Pull same-contract candles and store the 7-day path. Does not trade."""
     account = account or paper_book.load_account()
+    trade_journal.seed_legacy(account)
+    events = trade_journal.load_events()
+    closed = _closed_trades(events)
+    legacy = _legacy_fills(account, events)
+    journal_keys = {(t.get("secid"), t.get("entry_ts"), t.get("exit_ts")) for t in closed}
+    for row in legacy:
+        key = (row.get("secid"), row.get("entry_ts"), row.get("exit_ts"))
+        if key not in journal_keys:
+            closed.append(row)
+    opened = list(trade_journal.load_open().values())
+    trade_week.refresh(client, trade_week.observation_cards(closed, opened))
+
+
+def build_report(account: dict[str, Any] | None = None, client: Any | None = None) -> dict[str, Any]:
+    account = account or paper_book.load_account()
+    if client is not None:
+        try:
+            refresh_week(client, account)
+        except Exception:  # noqa: BLE001
+            pass
     trade_journal.seed_legacy(account)
     events = trade_journal.load_events()
     closed = [_enrich(row) for row in _closed_trades(events)]
@@ -398,11 +528,15 @@ def build_report(account: dict[str, Any] | None = None) -> dict[str, Any]:
     closed.sort(key=lambda row: str(row.get("exit_ts") or ""))
     skips = _skips(events)
     opened = list(trade_journal.load_open().values())
+    stored = trade_week.load_cards()
+    closed = [trade_week.attach(row, stored) for row in closed]
+    opened = [trade_week.attach(row, stored) for row in opened]
     by_ticker = _group(closed, lambda trade: trade.get("ticker") or "?")
     by_exit = _group(closed, _reason_bucket)
     by_signal = _group(closed, _signal_bucket)
     by_days = _group(closed, _days_bucket)
     by_side = _group(closed, lambda trade: trade.get("side") or "?")
+    week = _week_summary(closed)
     return {
         "ok": True,
         "mode": "paper",
@@ -412,6 +546,7 @@ def build_report(account: dict[str, Any] | None = None) -> dict[str, Any]:
         "open": len(opened),
         "skips": len(skips),
         "summary": _bucket(closed),
+        "week": week,
         "by_ticker": by_ticker,
         "by_exit": by_exit,
         "by_signal": by_signal,
@@ -422,7 +557,7 @@ def build_report(account: dict[str, Any] | None = None) -> dict[str, Any]:
         "trades": closed[-40:],
         "open_trades": opened,
         "skip_rows": skips[-20:],
-        "note": "Разбор paper-сделок. Правила входа и выхода этим отчётом не меняются.",
+        "note": "Разбор paper-сделок: вход, ход внутри сделки, выход и наблюдение 7 дней до входа и 7 дней после выхода. Правила входа и выхода этим отчётом не меняются.",
     }
 
 
@@ -435,6 +570,33 @@ def _rub(value: Any) -> str:
         return "—"
     sign = "+" if number > 0 else ""
     return f"{sign}{number:.0f} ₽"
+
+
+def _week_lines(card: dict[str, Any]) -> list[str]:
+    lines = []
+    pre = card.get("pre_week") or {}
+    post = card.get("post_week") or {}
+    if pre.get("ok"):
+        lines.append(
+            f"7 дней до входа: {_rub(pre.get('net_rub'))} · лучшая {_rub(pre.get('best_rub'))} · худшая {_rub(pre.get('worst_rub'))}"
+            + ("" if pre.get("complete") else " · окно неполное")
+        )
+    elif card.get("entry_ts"):
+        lines.append(str(pre.get("note") or "7 дней до входа пока нет"))
+    if post.get("ok"):
+        tail = " · наблюдение ещё идёт" if post.get("watching") else ""
+        lines.append(
+            f"7 дней после выхода: {_rub(post.get('net_rub'))} · лучшая {_rub(post.get('best_rub'))} · худшая {_rub(post.get('worst_rub'))}{tail}"
+        )
+    elif card.get("exit_ts"):
+        lines.append("7 дней после выхода ещё наблюдаются")
+    return lines
+
+
+def _client():
+    from app.main import get_client
+
+    return get_client()
 
 
 def review_text(report: dict[str, Any] | None = None, closed: dict[str, Any] | None = None) -> str:
@@ -457,11 +619,23 @@ def review_text(report: dict[str, Any] | None = None, closed: dict[str, Any] | N
         threshold = closed.get("threshold")
         if signal is not None:
             lines.append(f"ФУТОИ на входе {signal}" + (f" / порог {threshold}" if threshold is not None else ""))
+        lines.extend(_week_lines(closed))
         lines.append("")
     lines.append(
         f"Закрыто {report.get('closed') or 0} · открыто {report.get('open') or 0} · пропусков {report.get('skips') or 0}"
     )
     lines.append(f"чистый результат закрытых {_rub(summary.get('net_rub') or 0)}")
+    week = report.get("week") or {}
+    if week.get("pre_n"):
+        lines.append(
+            f"7 дней до входа: медиана {_rub(week.get('median_pre_net_rub'))} по {week.get('pre_n')} карточкам"
+        )
+    if week.get("post_n"):
+        lines.append(
+            f"7 дней после выхода: медиана {_rub(week.get('median_post_net_rub'))} по {week.get('post_n')} карточкам"
+        )
+    elif week.get("post_watching"):
+        lines.append(f"7 дней после выхода ещё наблюдаются у {week.get('post_watching')} карточек")
     for finding in report.get("findings") or []:
         title = str(finding.get("title") or "").strip()
         text = str(finding.get("text") or "").strip()
@@ -547,8 +721,18 @@ def notify_closed(trade: dict[str, Any]) -> None:
     """Send the same review the terminal shows, after a paper trade closes."""
     try:
         flush_review()
+        try:
+            refresh_week(_client())
+        except Exception:  # noqa: BLE001
+            pass
+        report = build_report()
+        shown = trade
+        for row in report.get("trades") or []:
+            if row.get("secid") == trade.get("secid") and row.get("entry_ts") == trade.get("entry_ts") and row.get("exit_ts") == trade.get("exit_ts"):
+                shown = row
+                break
         key = f"exit:{trade.get('secid')}:{trade.get('entry_ts')}:{trade.get('exit_ts')}"
-        _deliver(key, review_text(closed=trade))
+        _deliver(key, review_text(report, closed=shown))
     except Exception:  # noqa: BLE001
         return
 
@@ -557,6 +741,10 @@ def publish_review() -> None:
     """Send the current review once per Moscow day, and retry a failed send."""
     try:
         flush_review()
+        try:
+            refresh_week(_client())
+        except Exception:  # noqa: BLE001
+            pass
         day = datetime.now(MSK).date().isoformat()
         _deliver(f"review-day:{day}", review_text())
     except Exception:  # noqa: BLE001
