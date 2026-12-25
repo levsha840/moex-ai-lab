@@ -32,6 +32,8 @@ def asset_code_for(ticker: str) -> str:
         "Si": "SI",
         "Eu": "EU",
         "GD": "GOLD",
+        "OJ": "ORANGE",
+        "FF": "TTF",
         "SV": "SILV",
         "MX": "MIX",
         "RI": "RTS",

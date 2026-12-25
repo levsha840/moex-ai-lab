@@ -664,6 +664,8 @@ class MoexClient:
         "IMOEXF": "IMOEX (perp)",
         "BR": "Brent",
         "GD": "Gold",
+        "OJ": "Orange",
+        "FF": "TTF",
         "SV": "Silver",
         "MX": "MOEX Index",
         "RI": "RTS Index",
