@@ -53,6 +53,9 @@ from app import sv_trader
 from app import br_trader
 from app import ri_trader
 from app import sr_trader
+from app import follow_trader
+from app.follow_fade import build_plan as follow_build_plan
+from app.follow_fade import spec_for as follow_spec
 from app.btc_fade import build_plan as btc_build_plan
 from app.btc_fade import live_payload as btc_live_payload, signal_marks as btc_signal_marks
 from app.sv_fade import build_plan as sv_build_plan
@@ -124,6 +127,8 @@ def _start_combo_trader() -> None:
     br_trader.start_background()
     ri_trader.start_background()
     sr_trader.start_background()
+    for ticker in ("OJ", "FF", "GD"):
+        follow_trader.trader_for(ticker).start_background()
     trade_week.start_background()
     trade_analysis.publish_review()
 
@@ -136,6 +141,8 @@ def _stop_combo_trader() -> None:
     br_trader.stop_background()
     ri_trader.stop_background()
     sr_trader.stop_background()
+    for ticker in ("OJ", "FF", "GD"):
+        follow_trader.trader_for(ticker).stop_background()
     trade_week.stop_background()
 
 
@@ -148,6 +155,12 @@ def _oi_asset(ticker: str) -> str:
         return "RTS"
     if ticker == "SR":
         return "SBRF"
+    if ticker == "OJ":
+        return "ORANGE"
+    if ticker == "FF":
+        return "TTF"
+    if ticker == "GD":
+        return "GOLD"
     return ticker
 
 
@@ -162,6 +175,8 @@ def _tradable_secid(client: MoexClient, ticker: str) -> str:
         return ri_trader.tradable_contract(client)
     if ticker == "SR":
         return sr_trader.tradable_contract(client)
+    if ticker in follow_trader.TRADERS:
+        return follow_trader.trader_for(ticker).tradable_contract(client)
     return client.front_contract(ticker)
 
 
@@ -175,6 +190,8 @@ def _paper_step(ticker: str, sec: dict[str, Any]) -> float:
         return ri_trader.ruble_step(step, float(sec.get("MINSTEP") or 0))
     if ticker == "SR":
         return sr_trader.ruble_step(step, float(sec.get("MINSTEP") or 0))
+    if ticker in follow_trader.TRADERS:
+        return follow_trader.trader_for(ticker).ruble_step(step, float(sec.get("MINSTEP") or 0))
     return step
 
 
@@ -218,7 +235,7 @@ SPOT_MAP: dict[str, tuple[str, float]] = {
     "EURRUBF": ("EUR_RUB__TOM", 1.0),
 }
 
-TRADED_TICKERS = ("Si", "BT", "SV", "BR", "RI", "SR")
+TRADED_TICKERS = ("Si", "BT", "SV", "BR", "RI", "SR", "OJ", "FF", "GD")
 TRADED_NAMES = {
     "Si": "USD/RUB",
     "BT": "Bitcoin",
@@ -226,6 +243,9 @@ TRADED_NAMES = {
     "BR": "Brent",
     "RI": "RTS Index",
     "SR": "Sber",
+    "OJ": "Orange",
+    "FF": "TTF",
+    "GD": "Gold",
 }
 TRADED_FALLBACK_SECID = {
     "Si": "SiH7",
@@ -234,6 +254,9 @@ TRADED_FALLBACK_SECID = {
     "BR": "BRF7",
     "RI": "RIH7",
     "SR": "SRH7",
+    "OJ": "OJF7",
+    "FF": "FFF7",
+    "GD": "GDH7",
 }
 WATCHLIST_CORE = list(TRADED_TICKERS)
 CORR_TICKERS = ["Si", "Eu", "BR", "GD"]
@@ -645,6 +668,8 @@ def futoi_live(ticker: str = "Si", tf: str = Query(default="5")) -> dict:
             sig = ri_trader.live_signal(client)
         elif ticker == "SR":
             sig = sr_trader.live_signal(client)
+        elif ticker in follow_trader.TRADERS:
+            sig = follow_trader.trader_for(ticker).live_signal(client)
         else:
             sig = combo_trader.live_signal(client, ticker)
     except Exception as exc:  # noqa: BLE001
@@ -659,6 +684,8 @@ def futoi_live(ticker: str = "Si", tf: str = Query(default="5")) -> dict:
             sig = ri_live_payload(ri_build_plan([]))
         elif ticker == "SR":
             sig = sr_live_payload(sr_build_plan([]))
+        elif ticker in follow_trader.TRADERS:
+            sig = follow_trader.live_fallback(ticker)
         else:
             sig = live_payload(build_plan([]))
         sig["ok"] = False
@@ -1143,6 +1170,67 @@ def sr_enable(enabled: bool = Query(default=True)) -> dict:
     return sr_trader.status_payload()
 
 
+def _follow_status(ticker: str) -> dict:
+    return follow_trader.trader_for(ticker).status_payload()
+
+
+def _follow_take(ticker: str) -> dict:
+    try:
+        return follow_trader.trader_for(ticker).take_signal(get_client())
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+def _follow_enable(ticker: str, enabled: bool) -> dict:
+    follow_trader.trader_for(ticker).set_enabled(enabled)
+    return follow_trader.trader_for(ticker).status_payload()
+
+
+@app.get("/api/oj/status")
+def oj_status() -> dict:
+    return _follow_status("OJ")
+
+
+@app.post("/api/oj/take")
+def oj_take() -> dict:
+    return _follow_take("OJ")
+
+
+@app.post("/api/oj/enable")
+def oj_enable(enabled: bool = Query(default=True)) -> dict:
+    return _follow_enable("OJ", enabled)
+
+
+@app.get("/api/ff/status")
+def ff_status() -> dict:
+    return _follow_status("FF")
+
+
+@app.post("/api/ff/take")
+def ff_take() -> dict:
+    return _follow_take("FF")
+
+
+@app.post("/api/ff/enable")
+def ff_enable(enabled: bool = Query(default=True)) -> dict:
+    return _follow_enable("FF", enabled)
+
+
+@app.get("/api/gd/status")
+def gd_status() -> dict:
+    return _follow_status("GD")
+
+
+@app.post("/api/gd/take")
+def gd_take() -> dict:
+    return _follow_take("GD")
+
+
+@app.post("/api/gd/enable")
+def gd_enable(enabled: bool = Query(default=True)) -> dict:
+    return _follow_enable("GD", enabled)
+
+
 def _traded_item(ticker: str, secid: str) -> dict[str, str]:
     name = TRADED_NAMES[ticker]
     return {"ticker": ticker, "name": name, "label": f"{name} ({ticker})", "secid": secid}
@@ -1158,7 +1246,7 @@ def _traded_secid(client: MoexClient, ticker: str, fallback: str) -> str:
 
 
 def traded_instruments(client: MoexClient, found: dict[str, str] | None = None) -> list[dict[str, str]]:
-    """Picker list: only the six instruments the terminal trades."""
+    """Picker list: only the instruments the terminal trades."""
     found = found or {}
     items = []
     for ticker in TRADED_TICKERS:
@@ -1496,6 +1584,13 @@ def terminal(
                 fade_plan = sr_build_plan([], equity=equity, go=float(go or 0))
             playbook["combo"] = fade_plan
             playbook["combo_trader"] = sr_trader.status_payload(plan=fade_plan)
+        elif ticker in follow_trader.TRADERS:
+            trader = follow_trader.trader_for(ticker)
+            fade_plan = trader.load_state().get("plan") or None
+            if not fade_plan:
+                fade_plan = follow_build_plan(follow_spec(ticker), [], equity=equity, go=float(go or 0))
+            playbook["combo"] = fade_plan
+            playbook["combo_trader"] = trader.status_payload(plan=fade_plan)
         else:
             fade_plan = (combo_trader.load_state().get("plan") or None)
             if not fade_plan:
@@ -1563,6 +1658,8 @@ def terminal(
                 if ticker == "RI"
                 else sr_signal_marks(snaps)
                 if ticker == "SR"
+                else follow_trader.marks_for(ticker, snaps)
+                if ticker in follow_trader.TRADERS
                 else signal_marks(snaps)
             )
             if _to_ts(str(row.get("time") or ""))

@@ -15,7 +15,9 @@ def test_picker_keeps_only_traded_instruments(monkeypatch):
         {"Si": "SiH7", "GD": "GDH7", "Eu": "EuH7", "BT": "BTF7"},
     )
     assert [item["ticker"] for item in items] == list(TRADED_TICKERS)
-    assert {item["ticker"] for item in items} == {"Si", "BT", "SV", "BR", "RI", "SR"}
-    assert all(item["ticker"] not in {"GD", "Eu", "MX", "SBERF", "SP"} for item in items)
+    assert {item["ticker"] for item in items} == {"Si", "BT", "SV", "BR", "RI", "SR", "OJ", "FF", "GD"}
+    assert all(item["ticker"] not in {"Eu", "MX", "SBERF", "SP"} for item in items)
     assert items[0]["secid"] == "SiH7"
     assert items[1]["name"] == "Bitcoin"
+    assert items[-1]["ticker"] == "GD"
+    assert items[-1]["name"] == "Gold"
