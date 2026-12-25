@@ -96,6 +96,52 @@ def test_legacy_open_card_keeps_fill_time_and_fee(tmp_path, monkeypatch):
     assert card["entry_fee"] == 42.35
 
 
+def test_open_card_restores_signal_and_counts_days_from_today(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from app import trade_journal
+    from app.trade_analysis import repair_open_cards
+
+    trade_journal.seed_legacy(
+        {
+            "positions": {"SiH7": {"ticker": "Si", "secid": "SiH7", "qty": -3, "avg": 84000, "stepprice": 1}},
+            "fills": [
+                {"ts": "2026-12-23T07:15:28+00:00", "secid": "SiH7", "ticker": "Si", "side": "sell", "qty": 3, "price": 84000, "fee": 12, "realized": 0},
+            ],
+        }
+    )
+    opened = trade_journal.load_open()
+    opened["Si:SiH7"]["entry_ts"] = "2026-12-23T07:46:51+00:00"
+    opened["Si:SiH7"]["entry_fee"] = 0
+    opened["Si:SiH7"]["days_left"] = 61
+    opened["Si:SiH7"]["expiry"] = "2027-03-18"
+    trade_journal._write_json(trade_journal.open_path(), opened)
+    trade_journal.record_fill(
+        ticker="Si",
+        secid="SiH7",
+        side="sell",
+        qty=3,
+        price=84000,
+        fee=12,
+        stepprice=1,
+        context={"fiz_long_close": 8200, "fiz_short_close": 100, "threshold": 8000, "signal_time": "2026-12-23 10:15:00"},
+    )
+    # record_fill opens a fresh card; put the legacy stamp back and drop the signal.
+    opened = trade_journal.load_open()
+    opened["Si:SiH7"]["fiz_long_close"] = None
+    opened["Si:SiH7"]["fiz_short_close"] = None
+    opened["Si:SiH7"]["threshold"] = None
+    opened["Si:SiH7"]["days_left"] = 61
+    opened["Si:SiH7"]["expiry"] = "2027-03-18"
+    trade_journal._write_json(trade_journal.open_path(), opened)
+    monkeypatch.setattr("app.trade_analysis.msk_now", lambda: __import__("datetime").datetime(2026, 12, 25, 12, 0))
+    cards = repair_open_cards()
+    card = cards[0]
+    assert card["fiz_long_close"] == 8200
+    assert card["fiz_short_close"] == 100
+    assert card["threshold"] == 8000
+    assert card["days_left"] == 59
+
+
 def test_seeded_close_restores_entry_fee_and_hold(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     from app import trade_journal

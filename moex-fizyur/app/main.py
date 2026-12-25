@@ -922,7 +922,9 @@ def paper_account(ticker: str | None = Query(default=None)) -> dict:
         marks = _paper_marks(client, acc)
     except Exception:  # noqa: BLE001
         marks = {}
-    return paper_book.mark_account(acc, marks)
+    marked = paper_book.mark_account(acc, marks)
+    paper_book.persist_peak(float(marked.get("peak_equity") or 0), store=_paper_store(ticker))
+    return marked
 
 
 @app.post("/api/paper/order")

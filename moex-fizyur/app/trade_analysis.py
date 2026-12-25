@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from statistics import median
 from typing import Any
 
@@ -11,7 +11,10 @@ from app import paper as paper_book
 from app import telegram_notify
 from app import trade_journal
 from app import trade_week
+from app.fiz_fade import trading_days_left
+from app.indicator import pivot_futoi_snapshots
 from app.paths import data_file
+from app.timeutil import msk_now
 
 MSK = timezone(timedelta(hours=3))
 TG_STATE = "trade_review_tg.json"
@@ -517,6 +520,184 @@ def refresh_week(client: Any, account: dict[str, Any] | None = None) -> None:
     trade_week.refresh(client, trade_week.observation_cards(closed, opened))
 
 
+def _msk_stamp(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    try:
+        stamp = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return raw[:19].replace("T", " ")
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp.astimezone(MSK).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _trader_plan(ticker: str) -> dict[str, Any]:
+    name = "combo_trader.json" if ticker == "Si" else f"{ticker.lower()}_trader.json"
+    path = data_file(name)
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    plan = data.get("plan") if isinstance(data, dict) else None
+    return plan if isinstance(plan, dict) else {}
+
+
+def _entry_event(card: dict[str, Any]) -> dict[str, Any] | None:
+    secid = str(card.get("secid") or "")
+    entry_ts = str(card.get("entry_ts") or "")
+    found = None
+    for event in trade_journal.load_events():
+        if event.get("kind") != "entry" or str(event.get("secid") or "") != secid:
+            continue
+        if event.get("fiz_long_close") is None and event.get("fiz_short_close") is None:
+            continue
+        found = event
+        if entry_ts and str(event.get("ts") or "")[:16] == entry_ts[:16]:
+            return event
+    return found
+
+
+def _copy_signal(card: dict[str, Any], source: dict[str, Any]) -> bool:
+    changed = False
+    for key in (
+        "fiz_long_close",
+        "fiz_short_close",
+        "d_yur_long",
+        "d_yur_short",
+        "threshold",
+        "exit_threshold",
+        "signal_time",
+        "rule_id",
+    ):
+        if card.get(key) in (None, "") and source.get(key) not in (None, ""):
+            card[key] = source.get(key)
+            changed = True
+    return changed
+
+
+def _expiry_for(card: dict[str, Any], client: Any | None) -> str:
+    expiry = str(card.get("expiry") or "")[:10]
+    if expiry:
+        return expiry
+    plan = _trader_plan(str(card.get("ticker") or ""))
+    if str(plan.get("secid") or "") == str(card.get("secid") or "") and plan.get("expiry"):
+        return str(plan.get("expiry"))[:10]
+    if client is None:
+        return ""
+    try:
+        snap = client.contract_snapshot(str(card.get("secid") or ""))
+    except Exception:  # noqa: BLE001
+        return ""
+    sec = snap.get("security") or {}
+    return str(sec.get("LASTTRADEDATE") or "")[:10]
+
+
+def _snaps_until(snaps: list[dict[str, Any]], stamp: str) -> list[dict[str, Any]]:
+    if not stamp:
+        return snaps
+    return [snap for snap in snaps if str(snap.get("time") or snap.get("systime") or "")[:19] <= stamp[:19]]
+
+
+def _plan_at_entry(card: dict[str, Any], client: Any, expiry: str) -> dict[str, Any] | None:
+    ticker = str(card.get("ticker") or "")
+    stamp = str(card.get("signal_time") or "") or _msk_stamp(card.get("entry_ts"))
+    if not ticker or not stamp or client is None:
+        return None
+    day = stamp[:10]
+    try:
+        rows = client.futoi(ticker=ticker, from_date=day, till_date=day)
+        snaps = _snaps_until(pivot_futoi_snapshots(rows), stamp)
+        if len(snaps) < 2:
+            prev = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+            older = client.futoi(ticker=ticker, from_date=prev, till_date=prev)
+            snaps = _snaps_until(pivot_futoi_snapshots(list(older) + list(rows)), stamp)
+    except Exception:  # noqa: BLE001
+        return None
+    if not snaps:
+        return None
+    today = date.fromisoformat(day)
+    try:
+        if ticker == "Si":
+            from app.fiz_fade import build_plan
+
+            return build_plan(snaps, today=today, expiry=expiry or None)
+        if ticker == "BT":
+            from app.btc_fade import build_plan
+
+            prior: list[dict[str, Any]] = []
+            cursor = today
+            for _ in range(8):
+                cursor = cursor - timedelta(days=1)
+                if cursor.weekday() >= 5:
+                    continue
+                prior.extend(pivot_futoi_snapshots(client.futoi(ticker=ticker, from_date=cursor.isoformat(), till_date=cursor.isoformat())))
+            return build_plan(snaps, prior_snaps=prior, today=today, expiry=expiry or None)
+        if ticker == "SV":
+            from app.sv_fade import build_plan
+
+            return build_plan(snaps, today=today, expiry=expiry or None)
+        if ticker == "BR":
+            from app.br_fade import build_plan
+
+            return build_plan(snaps, today=today, expiry=expiry or None)
+        if ticker == "RI":
+            from app.ri_fade import build_plan
+
+            return build_plan(snaps, today=today, expiry=expiry or None)
+        if ticker == "SR":
+            from app.sr_fade import build_plan
+
+            return build_plan(snaps, today=today, expiry=expiry or None)
+        if ticker in ("OJ", "FF", "GD"):
+            from app.follow_fade import build_plan, spec_for
+
+            return build_plan(spec_for(ticker), snaps, today=today, expiry=expiry or None)
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def repair_open_cards(client: Any | None = None) -> list[dict[str, Any]]:
+    """Fill missing entry signal and show days left as of today, not the entry day."""
+    opened = trade_journal.load_open()
+    changed: dict[str, dict[str, Any]] = {}
+    today = msk_now().date()
+    for key, card in opened.items():
+        if not isinstance(card, dict):
+            continue
+        dirty = False
+        if card.get("fiz_long_close") is None and card.get("fiz_short_close") is None:
+            event = _entry_event(card)
+            if event and _copy_signal(card, event):
+                dirty = True
+        expiry = _expiry_for(card, client)
+        if expiry and card.get("expiry") != expiry:
+            card["expiry"] = expiry
+            dirty = True
+        if expiry:
+            try:
+                left = trading_days_left(today, date.fromisoformat(expiry))
+            except ValueError:
+                left = None
+            if left is not None and card.get("days_left") != left:
+                card["days_left"] = left
+                dirty = True
+        if (card.get("fiz_long_close") is None and card.get("fiz_short_close") is None) and client is not None:
+            plan = _plan_at_entry(card, client, expiry)
+            if plan and _copy_signal(card, plan):
+                dirty = True
+        if dirty:
+            opened[key] = card
+            changed[key] = card
+    if changed:
+        trade_journal.save_open_cards(changed)
+    return list(opened.values())
+
+
 def build_report(account: dict[str, Any] | None = None, client: Any | None = None) -> dict[str, Any]:
     account = account or paper_book.load_account()
     trade_journal.seed_legacy(account)
@@ -540,7 +721,7 @@ def build_report(account: dict[str, Any] | None = None, client: Any | None = Non
             closed.append(_enrich(row))
     closed.sort(key=lambda row: str(row.get("exit_ts") or ""))
     skips = _skips(events)
-    opened = list(trade_journal.load_open().values())
+    opened = repair_open_cards(client)
     stored = trade_week.load_cards()
     closed = [trade_week.attach(row, stored) for row in closed]
     opened = [trade_week.attach(row, stored) for row in opened]

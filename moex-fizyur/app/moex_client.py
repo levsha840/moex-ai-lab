@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -27,14 +28,85 @@ class MoexClient:
         raw_tok = algopack_token if algopack_token is not None else os.getenv("MOEX_ALGOPACK_TOKEN")
         self.algopack_token = self._clean_token(raw_tok)
         self.timeout = float(timeout)
-        timeout_cfg = httpx.Timeout(timeout, connect=25.0)
-        self._client = httpx.Client(timeout=timeout_cfg, follow_redirects=True)
-        self._insecure_client = httpx.Client(timeout=timeout_cfg, follow_redirects=True, verify=False)
-        self._authed = False
+        self._timeout_cfg = httpx.Timeout(timeout, connect=25.0)
+        self._local = threading.local()
+        self._sessions: list[dict[str, Any]] = []
+        self._sessions_lock = threading.Lock()
+
+    def _session(self) -> dict[str, Any]:
+        session = getattr(self._local, "session", None)
+        if session is None or session.get("closed"):
+            session = {
+                "secure": httpx.Client(timeout=self._timeout_cfg, follow_redirects=True),
+                "insecure": httpx.Client(timeout=self._timeout_cfg, follow_redirects=True, verify=False),
+                "authed": False,
+                "closed": False,
+            }
+            self._local.session = session
+            with self._sessions_lock:
+                self._sessions.append(session)
+        return session
+
+    @property
+    def _client(self) -> httpx.Client:
+        return self._session()["secure"]
+
+    @property
+    def _insecure_client(self) -> httpx.Client:
+        return self._session()["insecure"]
+
+    @property
+    def _authed(self) -> bool:
+        return bool(self._session().get("authed"))
+
+    @_authed.setter
+    def _authed(self, value: bool) -> None:
+        self._session()["authed"] = bool(value)
+
+    def _drop_session(self) -> None:
+        session = getattr(self._local, "session", None)
+        if not session:
+            return
+        session["closed"] = True
+        for key in ("secure", "insecure"):
+            try:
+                session[key].close()
+            except Exception:  # noqa: BLE001
+                pass
+        self._local.session = None
+
+    def _http_get(self, client: httpx.Client, url: str, **kwargs) -> httpx.Response:
+        """Bound one GET. A stuck SSL read must not freeze the other traders."""
+        limit = float(kwargs.get("timeout") or self.timeout)
+        box: dict[str, Any] = {}
+
+        def run() -> None:
+            try:
+                box["resp"] = client.get(url, **kwargs)
+            except Exception as exc:  # noqa: BLE001
+                box["err"] = exc
+
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        worker.join(limit + 2.0)
+        if worker.is_alive():
+            self._drop_session()
+            raise httpx.TimeoutException(f"ISS не ответил за {limit:.0f} с")
+        if "err" in box:
+            raise box["err"]
+        return box["resp"]
 
     def close(self) -> None:
-        self._client.close()
-        self._insecure_client.close()
+        with self._sessions_lock:
+            sessions = list(self._sessions)
+            self._sessions.clear()
+        for session in sessions:
+            session["closed"] = True
+            for key in ("secure", "insecure"):
+                try:
+                    session[key].close()
+                except Exception:  # noqa: BLE001
+                    pass
 
     @property
     def has_credentials(self) -> bool:
@@ -58,9 +130,10 @@ class MoexClient:
             return False
         # Cloud VMs often hit MITM/self-signed on passport — try secure then insecure.
         last: Exception | None = None
-        for client in (self._client, self._insecure_client):
+        for which in ("secure", "insecure"):
+            client = self._client if which == "secure" else self._insecure_client
             try:
-                resp = client.get(PASSPORT_AUTH, auth=(self.login, self.password), timeout=25.0)
+                resp = self._http_get(client, PASSPORT_AUTH, auth=(self.login, self.password), timeout=25.0)
                 resp.raise_for_status()
                 # copy cookies to both clients
                 for k, v in client.cookies.items():
@@ -84,7 +157,8 @@ class MoexClient:
         if token:
             try:
                 url = f"{ALGOPACK_BASE}/analyticalproducts/futoi/securities/si.json"
-                resp = self._insecure_client.get(
+                resp = self._http_get(
+                    self._insecure_client,
                     url,
                     params={"latest": 1, "iss.meta": "off", "iss.only": "futoi"},
                     headers={"Authorization": f"Bearer {token}"},
@@ -111,7 +185,8 @@ class MoexClient:
             try:
                 self.authenticate()
                 url = f"{ISS_BASE}/analyticalproducts/futoi/securities/si.json"
-                resp = self._insecure_client.get(
+                resp = self._http_get(
+                    self._insecure_client,
                     url,
                     params={"latest": 1, "iss.meta": "off", "iss.only": "futoi"},
                     timeout=25.0,
@@ -151,7 +226,6 @@ class MoexClient:
         if "apim.moex.com" in url and token:
             use_algo = True
         # Cloud Agent / MITM proxies break default TLS verify — always use insecure client.
-        client = self._insecure_client
         req_url = url
         if use_algo:
             if ISS_BASE in req_url:
@@ -162,7 +236,8 @@ class MoexClient:
         last: Exception | None = None
         for i in range(max(1, tries)):
             try:
-                resp = client.get(
+                resp = self._http_get(
+                    self._insecure_client,
                     req_url,
                     params=params,
                     headers=headers,
@@ -290,7 +365,8 @@ class MoexClient:
         """Public ISS option-calc JSON API (do not rewrite to ALGOPACK)."""
         url = f"{ISS_BASE}/apps/option-calc/v1/{path.lstrip('/')}"
         # Same ISS path as the rest of the terminal: the verified client can hang on this VM.
-        resp = self._insecure_client.get(
+        resp = self._http_get(
+            self._insecure_client,
             url,
             params=params,
             headers={"Accept": "application/json"},
@@ -705,7 +781,7 @@ class MoexClient:
             end = date.today() - timedelta(days=self.free_futoi_delay_days)
             params = {"iss.meta": "off", "from": end.isoformat(), "till": end.isoformat(), "iss.only": "futoi"}
 
-        payload = client.get(url, params=params, headers=headers).json()
+        payload = self._http_get(client, url, params=params, headers=headers).json()
         block = payload.get("futoi") or {}
         cols = block.get("columns") or []
         rows = block.get("data") or []

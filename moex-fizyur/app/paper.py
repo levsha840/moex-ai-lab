@@ -67,6 +67,20 @@ def update_account(mutator, store=None) -> dict[str, Any]:
         return acc
 
 
+def persist_peak(peak: float, store=None) -> float:
+    """Keep the highest marked equity so a later pullback still shows drawdown."""
+    target = round(float(peak or 0), 2)
+
+    def mutate(acc: dict[str, Any]) -> dict[str, Any]:
+        current = float(acc.get("peak_equity") or acc.get("capital") or DEFAULT_CAPITAL)
+        if target > current:
+            acc["peak_equity"] = target
+        return acc
+
+    saved = update_account(mutate, store=store)
+    return float(saved.get("peak_equity") or target)
+
+
 def own_positions(marked_or_acc: dict[str, Any], ticker: str) -> list[dict[str, Any]]:
     rows = marked_or_acc.get("positions") or []
     if isinstance(rows, dict):
