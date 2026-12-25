@@ -1,5 +1,5 @@
 from app.fiz_fade import lots_for_deposit
-from app.paper import DEFAULT_CAPITAL, load_account, mark_account, reset_account, save_account
+from app.paper import DEFAULT_CAPITAL, load_account, mark_account, persist_peak, reset_account, save_account
 
 
 def test_default_capital_is_one_million():
@@ -39,3 +39,27 @@ def test_raising_capital_keeps_the_open_short(tmp_path):
     assert marked["positions"][0]["qty"] == -3
     assert marked["equity"] > 1_000_000
     assert lots_for_deposit(marked["equity"], 15_919.54, free=marked["free"]) >= 1
+
+
+def test_drawdown_uses_saved_peak_after_a_pullback(tmp_path):
+    store = tmp_path / "paper.json"
+    reset_account(1_000_000, store=store)
+    acc = load_account(store=store)
+    acc["positions"] = {
+        "SiH7": {
+            "secid": "SiH7",
+            "ticker": "Si",
+            "qty": -2,
+            "avg": 84000.0,
+            "stepprice": 1.0,
+            "initial_margin": 13000.0,
+        }
+    }
+    save_account(acc, store=store)
+    high = mark_account(load_account(store=store), {"SiH7": {"last": 83000.0, "stepprice": 1}})
+    persist_peak(high["peak_equity"], store=store)
+    low = mark_account(load_account(store=store), {"SiH7": {"last": 84500.0, "stepprice": 1}})
+    assert high["equity"] > 1_000_000
+    assert low["peak_equity"] == high["equity"]
+    assert low["equity"] < high["equity"]
+    assert low["drawdown"] > 0

@@ -78,6 +78,16 @@ def load_open() -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def save_open_cards(cards: dict[str, dict[str, Any]]) -> None:
+    """Replace stored open cards after a repair. Missing keys stay untouched."""
+    with _LOCK:
+        opened = load_open()
+        for key, card in cards.items():
+            if isinstance(card, dict):
+                opened[key] = card
+        _write_json(open_path(), opened)
+
+
 def _card_key(ticker: str, secid: str) -> str:
     return f"{ticker}:{secid}"
 
@@ -569,7 +579,11 @@ def seed_legacy(account: dict[str, Any]) -> None:
                     card["legacy"] = True
                     opened[key] = card
                     changed = True
-                elif fill and (card.get("legacy") or not float(card.get("entry_fee") or 0)):
+                elif fill and (
+                    card.get("legacy")
+                    or not float(card.get("entry_fee") or 0)
+                    or str(card.get("entry_ts") or "") != str(fill.get("ts") or "")
+                ):
                     if _apply_entry_fill(card, fill, pos):
                         card["legacy"] = True
                         opened[key] = card

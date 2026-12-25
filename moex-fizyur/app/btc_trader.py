@@ -1,7 +1,6 @@
 """Paper trader for the Bitcoin FIZ-fade rule. Never sends exchange orders."""
 from __future__ import annotations
 
-import json
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -15,6 +14,7 @@ from app import paper as paper_book
 from app import telegram_notify
 from app import trade_journal
 from app.paths import data_file
+from app import trader_store
 
 STATE_PATH = data_file("btc_trader.json")
 ACCOUNT_PATH = paper_book.STORE
@@ -50,22 +50,15 @@ def _empty_state() -> dict[str, Any]:
 
 
 def load_state() -> dict[str, Any]:
-    with _LOCK:
-        if not STATE_PATH.exists():
-            return _empty_state()
-        try:
-            data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return _empty_state()
-        base = _empty_state()
-        base.update(data)
-        return base
+    return trader_store.load_state(STATE_PATH, _LOCK, _empty_state)
 
 
 def save_state(state: dict[str, Any]) -> None:
-    with _LOCK:
-        STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    trader_store.save_state(STATE_PATH, _LOCK, state)
+
+
+def update_state(mutator) -> dict[str, Any]:
+    return trader_store.update_state(STATE_PATH, _LOCK, _empty_state, mutator)
 
 
 def load_account() -> dict[str, Any]:
@@ -262,7 +255,9 @@ def market(client: Any, *, force: bool = False) -> dict[str, Any]:
 
 def _marked(client: Any, mkt: dict[str, Any]) -> dict[str, Any]:
     acc = load_account()
-    return paper_book.mark_account(acc, paper_book.quote_marks(client, acc, _marks(mkt)))
+    marked = paper_book.mark_account(acc, paper_book.quote_marks(client, acc, _marks(mkt)))
+    paper_book.persist_peak(float(marked.get("peak_equity") or 0))
+    return marked
 
 
 def _marks(mkt: dict[str, Any]) -> dict[str, Any]:
@@ -301,8 +296,10 @@ def plan_now(client: Any, *, force: bool = False) -> tuple[dict[str, Any], dict[
     plan["offer"] = mkt.get("offer")
     plan["fee_one"] = mkt.get("fee_one")
     plan["stepprice"] = mkt.get("stepprice")
-    state["plan"] = plan
-    save_state(state)
+    def _store_plan(latest: dict[str, Any]) -> None:
+        latest["plan"] = plan
+
+    update_state(_store_plan)
     return plan, mkt, marked
 
 
@@ -531,9 +528,10 @@ def _loop() -> None:
             try:
                 _flush_notify()
                 step(get_client())
-                state = load_state()
-                state["last_error"] = None
-                save_state(state)
+                def _clear_error(latest: dict[str, Any]) -> None:
+                    latest["last_error"] = None
+
+                update_state(_clear_error)
             except Exception as exc:  # noqa: BLE001
                 state = load_state()
                 state["last_error"] = str(exc)

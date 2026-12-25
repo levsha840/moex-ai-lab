@@ -1,7 +1,6 @@
 """Paper traders for the OJ, FF and GD FIZ-follow rules. Never sends exchange orders."""
 from __future__ import annotations
 
-import json
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -15,6 +14,7 @@ from app import paper as paper_book
 from app import telegram_notify
 from app import trade_journal
 from app.paths import data_file
+from app import trader_store
 
 POLL_SEC = 25
 FRESH_SEC = 15 * 60
@@ -91,21 +91,13 @@ class FollowTrader:
         }
 
     def load_state(self) -> dict[str, Any]:
-        with self.lock:
-            if not self.state_path.exists():
-                return self._empty_state()
-            try:
-                data = json.loads(self.state_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                return self._empty_state()
-            base = self._empty_state()
-            base.update(data)
-            return base
+        return trader_store.load_state(self.state_path, self.lock, self._empty_state)
 
     def save_state(self, state: dict[str, Any]) -> None:
-        with self.lock:
-            self.state_path.parent.mkdir(parents=True, exist_ok=True)
-            self.state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        trader_store.save_state(self.state_path, self.lock, state)
+
+    def update_state(self, mutator) -> dict[str, Any]:
+        return trader_store.update_state(self.state_path, self.lock, self._empty_state, mutator)
 
     def load_account(self) -> dict[str, Any]:
         return paper_book.load_account()
@@ -297,7 +289,9 @@ class FollowTrader:
 
     def _marked(self, client: Any, mkt: dict[str, Any]) -> dict[str, Any]:
         acc = self.load_account()
-        return paper_book.mark_account(acc, paper_book.quote_marks(client, acc, self._marks(mkt)))
+        marked = paper_book.mark_account(acc, paper_book.quote_marks(client, acc, self._marks(mkt)))
+        paper_book.persist_peak(float(marked.get("peak_equity") or 0))
+        return marked
 
     def _outright_positions(self, marked: dict[str, Any]) -> list[dict[str, Any]]:
         return [
@@ -327,8 +321,10 @@ class FollowTrader:
         plan["offer"] = mkt.get("offer")
         plan["fee_one"] = mkt.get("fee_one")
         plan["stepprice"] = mkt.get("stepprice")
-        state["plan"] = plan
-        self.save_state(state)
+        def _store_plan(latest: dict[str, Any]) -> None:
+            latest["plan"] = plan
+
+        self.update_state(_store_plan)
         return plan, mkt, marked
 
     def _close_all(
@@ -585,9 +581,10 @@ class FollowTrader:
                 try:
                     self._flush_notify()
                     self.step(get_client())
-                    state = self.load_state()
-                    state["last_error"] = None
-                    self.save_state(state)
+                    def _clear_error(latest: dict[str, Any]) -> None:
+                        latest["last_error"] = None
+
+                    self.update_state(_clear_error)
                 except Exception as exc:  # noqa: BLE001
                     state = self.load_state()
                     state["last_error"] = str(exc)
