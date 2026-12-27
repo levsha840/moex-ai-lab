@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Бумажный биткоин",
-  description: "Отдельный виртуальный счёт на 1 000 000 ₽ для ежедневной сделки по биткоину. Живая торговля выключена.",
+  description: "Отдельный виртуальный счёт на 100 000 ₽ для ежедневной сделки по биткоину. Живая торговля выключена.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

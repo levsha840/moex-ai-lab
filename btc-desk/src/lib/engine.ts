@@ -2,7 +2,7 @@ import history from "./history_check.json";
 import { sql } from "./db";
 import { boardClock, loadDaily, loadFutoi, loadSpec, moscowNow, NAME, SECID, type Candle, type FutoiBook, type Spec } from "./moex";
 
-const START_EQUITY = 1_000_000;
+const START_EQUITY = 100_000;
 const START_DAY = "2026-12-28";
 const FRAC = 0.2;
 const MARGIN_CAP = 0.5;
