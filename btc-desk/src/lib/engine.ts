@@ -7,8 +7,9 @@ const START_DAY = "2026-12-28";
 const FRAC = 0.2;
 const MARGIN_CAP = 0.5;
 const FEE_SIDE = 1;
-const LOOKBACK = 15;
-const THRESHOLD = 660;
+const LOOKBACK = 9;
+const THRESHOLD = 200;
+const ENTRY_AFTER = "12:20";
 const SESSION_GAP_MIN = 180;
 const SESSION_IDLE_MIN = 75;
 
@@ -106,9 +107,10 @@ function closedBars(session: Bar[], now: string): Bar[] {
 export function decide(session: Bar[], now: string, armedAt: string): Decision {
   const closed = closedBars(session, now);
   if (closed.length < LOOKBACK + 1) {
-    return { side: 0, reason: "мало закрытых 10-минутных свечей для хода за 15 свечей", move: null, signal_at: null };
+    return { side: 0, reason: "мало закрытых 10-минутных свечей для хода за 9 свечей", move: null, signal_at: null };
   }
   for (let i = LOOKBACK; i < closed.length; i += 1) {
+    if (closed[i].begin.slice(11, 16) < ENTRY_AFTER) continue;
     const move = closed[i].close - closed[i - LOOKBACK].close;
     if (Math.abs(move) < THRESHOLD) continue;
     const signalAt = addMinutes(closed[i].begin, 10);
@@ -123,17 +125,25 @@ export function decide(session: Bar[], now: string, armedAt: string): Decision {
     const side = move > 0 ? 1 : -1;
     return {
       side,
-      reason: `Закрытие 10-минутной свечи ${closed[i].begin.slice(11, 16)} ушло на ${Math.round(move)} пунктов от уровня 15 свечей назад`,
+      reason: `Закрытие 10-минутной свечи ${closed[i].begin.slice(11, 16)} ушло на ${Math.round(move)} пунктов от уровня 9 свечей назад`,
       move,
       signal_at: signalAt,
     };
   }
   const last = closed[closed.length - 1];
+  if (last.begin.slice(11, 16) < ENTRY_AFTER) {
+    return {
+      side: 0,
+      reason: "вход рассматривается после закрытия 10-минутной свечи 12:20, порог 200 пунктов за 9 свечей",
+      move: null,
+      signal_at: null,
+    };
+  }
   const ref = closed[closed.length - 1 - LOOKBACK];
   const move = last.close - ref.close;
   return {
     side: 0,
-    reason: `Ход за 15 десятиминуток ${Math.round(move)} пунктов, порог входа 660`,
+    reason: `Ход за 9 десятиминуток ${Math.round(move)} пунктов, порог входа 200`,
     move,
     signal_at: null,
   };
@@ -360,7 +370,7 @@ export async function snapshot() {
       conclusion: marked[0]
         ? `Позиция ${sideWord(marked[0].side)} открыта по 10-минутным свечам и держится до конца сессии.`
         : idle
-          ? "Сессия закончилась. Новая сделка будет после хода на 10-минутных свечах следующей сессии."
+          ? "Сессия закончилась. Новая сделка будет после 12:20, если ход за 9 десятиминуток дойдёт до 200 пунктов."
           : decided.side
             ? `Сигнал на сессию: ${sideWord(decided.side)}. ${decided.reason}.`
             : decided.reason,
@@ -400,7 +410,7 @@ export async function snapshot() {
     drawdown: equity - Math.max(Number(account.peak_equity), equity),
     margin,
     free: equity - margin,
-    rule: "Счёт спекулирует биткоином BTCUSDF внутри сессии по 10-минутным свечам. Если закрытие ушло от закрытия 15 свечей назад на 660 пунктов или больше, счёт входит в сторону этого хода. Размер: 20% капитала на гарантийное обеспечение, не больше 50%. Позиция держится до конца сессии и через ночь не переносится. Комиссия модели 1 ₽ за лот на вход и 1 ₽ за лот на выход. Если хода на 660 пунктов нет, день проходит без сделки. Отдельный день может закрыться в минус.",
+    rule: "Счёт спекулирует биткоином BTCUSDF внутри сессии по 10-минутным свечам. До закрытия свечи 12:20 счёт не входит. Если после этого закрытие ушло от закрытия 9 свечей назад на 200 пунктов или больше, счёт входит в сторону этого хода. Размер: 20% капитала на гарантийное обеспечение, не больше 50%. Позиция держится до конца сессии и через ночь не переносится. Комиссия модели 1 ₽ за лот на вход и 1 ₽ за лот на выход. Если хода на 200 пунктов нет, день проходит без сделки. Отдельный день может закрыться в минус.",
     plan_day: planDay,
     plan: {
       secid: SECID,
