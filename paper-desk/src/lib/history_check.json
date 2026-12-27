@@ -1,0 +1,14 @@
+{
+  "rule": "mom20-perps-frac08",
+  "start_equity": 1000000,
+  "frac": 0.08,
+  "margin_cap": 0.7,
+  "fee_round_trip_per_lot": 2,
+  "universe": ["USDRUBF", "EURRUBF", "CNYRUBF", "GLDRUBF", "IMOEXF", "BTCUSDF"],
+  "note": "Историческая проверка той же системы на дневных свечах. Это не сделки виртуального счёта. Счёт начинается с 1 000 000 ₽ и торгует только вперёд.",
+  "spans": [
+    {"name": "2023–2024", "end_equity": 1602736, "pnl": 602736, "min_equity": 1000000, "max_drawdown": -658358},
+    {"name": "2025–2026 до 25.12", "end_equity": 2683859, "pnl": 1683859, "min_equity": 996584, "max_drawdown": -695662},
+    {"name": "26.12.2025–25.12.2026", "end_equity": 1538947, "pnl": 538947, "min_equity": 798726, "max_drawdown": -393503}
+  ]
+}

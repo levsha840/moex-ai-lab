@@ -1,0 +1,39 @@
+:root {
+  color-scheme: dark;
+  --bg: #10140f;
+  --panel: #182018;
+  --line: #2c3a2c;
+  --text: #e7efe4;
+  --muted: #9aab96;
+  --up: #7dce82;
+  --down: #e07a6a;
+  --accent: #d6c07a;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe UI", sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
+h1 { font-size: 28px; margin: 0 0 6px; }
+h2 { font-size: 16px; margin: 0 0 10px; color: var(--accent); }
+p { color: var(--muted); line-height: 1.45; }
+.badges { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 18px; }
+.badge { border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; font-size: 13px; }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.card, section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.card span { display: block; color: var(--muted); font-size: 12px; }
+.card strong { display: block; font-size: 22px; margin-top: 4px; }
+section { margin-top: 14px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; }
+.up { color: var(--up); }
+.down { color: var(--down); }
+.chart { width: 100%; height: 160px; }
+@media (max-width: 800px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  section { overflow-x: auto; }
+  table { font-size: 12px; min-width: 560px; }
+  th, td { white-space: nowrap; }
+  td div { white-space: normal; }
+  h1 { font-size: 22px; }
+}
