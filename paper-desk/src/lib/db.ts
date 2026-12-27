@@ -4,22 +4,24 @@ import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
-let pool: pg.Pool | undefined;
-let local: Promise<PGlite> | undefined;
+const store = globalThis as typeof globalThis & {
+  paperDeskPool?: pg.Pool;
+  paperDeskLocal?: Promise<PGlite>;
+};
 
 export async function sql<T = Record<string, unknown>>(
   text: string,
   params: unknown[] = [],
 ): Promise<T[]> {
   if (databaseUrl !== "") {
-    pool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
-    return (await pool.query(text, params)).rows as T[];
+    store.paperDeskPool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
+    return (await store.paperDeskPool.query(text, params)).rows as T[];
   }
-  local ??= startLocal().catch((error: unknown) => {
-    local = undefined;
+  store.paperDeskLocal ??= startLocal().catch((error: unknown) => {
+    store.paperDeskLocal = undefined;
     throw error;
   });
-  return (await (await local).query<T>(text, params)).rows;
+  return (await (await store.paperDeskLocal).query<T>(text, params)).rows;
 }
 
 async function startLocal(): Promise<PGlite> {
