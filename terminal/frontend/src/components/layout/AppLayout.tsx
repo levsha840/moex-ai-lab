@@ -3,7 +3,7 @@ import {
   IconChartCandle, IconDatabase, IconCircleDot,
   IconPlayerPlay, IconBriefcase, IconShield,
   IconFileText, IconSettings, IconHistory,
-  IconTestPipe, IconBrain,
+  IconTestPipe, IconBrain, IconClipboardCheck,
 } from '@tabler/icons-react'
 import { useTerminal, type TopTab, type BottomTab } from '../../context/TerminalContext'
 import { availableTFs, TF_LABEL, type TF } from '../../utils/resample'
@@ -21,6 +21,7 @@ const PortfolioPage = lazy(() => import('../../pages/PortfolioPage'))
 const RisksPage     = lazy(() => import('../../pages/RisksPage'))
 const ReportsPage   = lazy(() => import('../../pages/ReportsPage'))
 const SettingsPage  = lazy(() => import('../../pages/SettingsPage'))
+const SiPaperPage   = lazy(() => import('../../pages/SiPaperPage'))
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type NavItem = { id: string; label: string; icon: React.ComponentType<any>; tab: TopTab; bottom?: BottomTab }
@@ -30,6 +31,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'strategy',  label: 'Стратегии',          icon: IconDatabase,     tab: 'strategy'  },
   { id: 'history',   label: 'История торгов',     icon: IconHistory,      tab: 'history'   },
   { id: 'backtests', label: 'Бэктесты',           icon: IconTestPipe,     tab: 'backtests' },
+  { id: 'paper',     label: 'Проверка Si',         icon: IconClipboardCheck, tab: 'paper' },
   { id: 'portfolio', label: 'Портфель',            icon: IconBriefcase,    tab: 'portfolio' },
   { id: 'risks',     label: 'Риски',               icon: IconShield,       tab: 'risks'     },
   { id: 'reports',   label: 'Отчёты',             icon: IconFileText,     tab: 'reports'   },
@@ -63,7 +65,7 @@ function TopBar() {
   useEffect(() => {
     const map: Partial<Record<string, string>> = {
       terminal: 'terminal', strategy: 'strategy',
-      history: 'history', backtests: 'backtests', portfolio: 'portfolio',
+      history: 'history', backtests: 'backtests', paper: 'paper', portfolio: 'portfolio',
       risks: 'risks', reports: 'reports', scientist: 'reports',
       knowledge: 'knowledge', settings: 'settings',
     }
@@ -269,6 +271,7 @@ function CenterPanel() {
 
   if (activeTab === 'history')   return <div style={PAGE_STYLE}><Suspense fallback={<PageFallback />}><HistoryPage /></Suspense></div>
   if (activeTab === 'backtests') return <div style={PAGE_STYLE}><Suspense fallback={<PageFallback />}><BacktestsPage /></Suspense></div>
+  if (activeTab === 'paper')     return <div style={PAGE_STYLE}><Suspense fallback={<PageFallback />}><SiPaperPage /></Suspense></div>
   if (activeTab === 'portfolio') return <div style={PAGE_STYLE}><Suspense fallback={<PageFallback />}><PortfolioPage /></Suspense></div>
   if (activeTab === 'risks')     return <div style={PAGE_STYLE}><Suspense fallback={<PageFallback />}><RisksPage /></Suspense></div>
   if (activeTab === 'reports')   return <div style={PAGE_STYLE}><Suspense fallback={<PageFallback />}><ReportsPage /></Suspense></div>
@@ -294,21 +297,22 @@ function CenterPanel() {
   )
 }
 
-const FULL_WIDTH_TABS = new Set(['history', 'backtests', 'portfolio', 'risks', 'reports', 'knowledge', 'settings'])
+const FULL_WIDTH_TABS = new Set(['history', 'backtests', 'paper', 'portfolio', 'risks', 'reports', 'knowledge', 'settings'])
 
 export default function AppLayout() {
   const { activeTab } = useTerminal()
   const fullWidth = FULL_WIDTH_TABS.has(activeTab)
+  const paperOnly = activeTab === 'paper'
 
   return (
     <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--t-bg)' }}>
       <TopBar />
       <div style={{
         flex: 1, display: 'grid',
-        gridTemplateColumns: fullWidth ? '210px 1fr' : '210px 1fr 290px',
+        gridTemplateColumns: paperOnly ? '1fr' : fullWidth ? '210px 1fr' : '210px 1fr 290px',
         minHeight: 0, overflow: 'hidden',
       }}>
-        <LeftPanel />
+        {!paperOnly && <LeftPanel />}
         <CenterPanel />
         {!fullWidth && <RightPanel />}
       </div>
