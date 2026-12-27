@@ -1,0 +1,379 @@
+import { sql } from "./db";
+import { loadMarket, moscowNow, type Candle, type Spec } from "./moex";
+
+const START_EQUITY = 1_000_000;
+const START_DAY = "2026-12-28";
+const FRAC = 0.08;
+const MARGIN_CAP = 0.7;
+const FEE_SIDE = 1;
+
+type AccountRow = {
+  start_equity: number;
+  cash: number;
+  peak_equity: number;
+  started_on: string;
+};
+
+type Position = {
+  secid: string;
+  side: number;
+  lots: number;
+  entry: number;
+  entry_day: string;
+  go: number;
+  mult: number;
+};
+
+let chain: Promise<void> = Promise.resolve();
+
+function pnlRub(side: number, lots: number, entry: number, exit: number, mult: number): number {
+  return (exit - entry) * mult * lots * side;
+}
+
+function signal(closes: number[]): number {
+  if (closes.length < 21) return 0;
+  const prev = closes[closes.length - 1];
+  const base = closes[closes.length - 21];
+  if (prev > base) return 1;
+  if (prev < base) return -1;
+  return 0;
+}
+
+function closesBefore(candles: Candle[], day: string): number[] {
+  return candles.filter((candle) => candle.day < day).map((candle) => candle.close);
+}
+
+function sessionFinished(sessionDate: string, exchangeTime: string, day: string): boolean {
+  if (!sessionDate || !day) return false;
+  if (day < sessionDate) return true;
+  if (day > sessionDate) return false;
+  const cal = exchangeTime.slice(0, 10);
+  const hm = exchangeTime.slice(11, 16);
+  if (cal > day) return true;
+  if (cal === day && hm >= "23:50") return true;
+  return false;
+}
+
+async function ensureAccount(): Promise<AccountRow> {
+  await sql(
+    `create table if not exists account (
+      id integer primary key,
+      start_equity double precision not null,
+      cash double precision not null,
+      peak_equity double precision not null,
+      started_on date not null,
+      updated_at timestamptz not null default now()
+    )`,
+  );
+  const rows = await sql<AccountRow>(
+    "select start_equity, cash, peak_equity, started_on::text as started_on from account where id = 1",
+  );
+  if (rows[0]) return rows[0];
+  await sql(
+    "insert into account (id, start_equity, cash, peak_equity, started_on) values (1, $1, $1, $1, $2) on conflict (id) do nothing",
+    [START_EQUITY, START_DAY],
+  );
+  const again = await sql<AccountRow>(
+    "select start_equity, cash, peak_equity, started_on::text as started_on from account where id = 1",
+  );
+  return again[0];
+}
+
+async function setCash(cash: number, peak: number): Promise<void> {
+  await sql("update account set cash = $1, peak_equity = $2, updated_at = now() where id = 1", [cash, peak]);
+  await sql("insert into equity_marks (equity) values ($1)", [cash]);
+}
+
+async function positionCount(): Promise<number> {
+  const rows = await sql<{ n: string }>("select count(*)::text as n from positions");
+  return Number(rows[0]?.n ?? 0);
+}
+
+async function openDay(
+  day: string,
+  cash: number,
+  specs: Map<string, Spec>,
+  candles: Map<string, Candle[]>,
+  live: boolean,
+): Promise<number> {
+  const planned: { spec: Spec; side: number; price: number; reason: string }[] = [];
+  for (const spec of specs.values()) {
+    const series = candles.get(spec.secid) ?? [];
+    const side = signal(closesBefore(series, day));
+    const candle = series.find((item) => item.day === day);
+    const price = live ? (candle?.open ?? spec.last) : (candle?.open ?? null);
+    if (!side || !price || spec.go <= 0) {
+      await sql("insert into decisions (day, secid, side, lots, reason) values ($1, $2, $3, 0, $4)", [
+        day,
+        spec.secid,
+        side,
+        !side ? "нет хода за 20 сессий" : "нет цены входа",
+      ]);
+      continue;
+    }
+    planned.push({
+      spec,
+      side,
+      price,
+      reason: side > 0 ? "закрытие выше уровня 20 сессий назад" : "закрытие ниже уровня 20 сессий назад",
+    });
+  }
+  let sized = planned.map((item) => ({ ...item, lots: Math.floor((cash * FRAC) / item.spec.go) }));
+  const need = sized.reduce((sum, item) => sum + item.spec.go * Math.max(item.lots, 0), 0);
+  const cap = cash * MARGIN_CAP;
+  if (need > cap && need > 0) {
+    const scale = cap / need;
+    sized = sized.map((item) => ({ ...item, lots: Math.floor(item.lots * scale) }));
+  }
+  let next = cash;
+  for (const item of sized) {
+    if (item.lots < 1) {
+      await sql("insert into decisions (day, secid, side, lots, reason) values ($1, $2, $3, 0, $4)", [
+        day,
+        item.spec.secid,
+        item.side,
+        "не хватает гарантийного обеспечения",
+      ]);
+      continue;
+    }
+    const fee = FEE_SIDE * item.lots;
+    next -= fee;
+    await sql(
+      "insert into positions (secid, side, lots, entry, entry_day, go, mult) values ($1, $2, $3, $4, $5, $6, $7) on conflict (secid) do nothing",
+      [item.spec.secid, item.side, item.lots, item.price, day, item.spec.go, item.spec.mult],
+    );
+    await sql(
+      "insert into fills (day, secid, action, side, lots, price, fee, pnl, reason) values ($1, $2, 'open', $3, $4, $5, $6, $7, $8)",
+      [day, item.spec.secid, item.side, item.lots, item.price, fee, -fee, item.reason],
+    );
+    await sql("insert into decisions (day, secid, side, lots, reason) values ($1, $2, $3, $4, $5)", [
+      day,
+      item.spec.secid,
+      item.side,
+      item.lots,
+      item.reason,
+    ]);
+  }
+  return next;
+}
+
+async function closeAll(
+  day: string,
+  cash: number,
+  priceOf: (pos: Position) => number | null,
+  reason: string,
+): Promise<number> {
+  const positions = await sql<Position>(
+    "select secid, side, lots, entry, entry_day::text as entry_day, go, mult from positions",
+  );
+  let next = cash;
+  for (const pos of positions) {
+    const price = priceOf(pos);
+    if (!price) continue;
+    const fee = FEE_SIDE * pos.lots;
+    const gross = pnlRub(pos.side, pos.lots, pos.entry, price, pos.mult);
+    next += gross - fee;
+    await sql(
+      "insert into fills (day, secid, action, side, lots, price, fee, pnl, reason) values ($1, $2, 'close', $3, $4, $5, $6, $7, $8)",
+      [day, pos.secid, pos.side, pos.lots, price, fee, gross - fee, reason],
+    );
+    await sql("delete from positions where secid = $1", [pos.secid]);
+  }
+  return next;
+}
+
+async function runTick(): Promise<void> {
+  const account = await ensureAccount();
+  const { specsList, candles, sessionDate, exchangeTime } = await loadMarket();
+  const specs = new Map(specsList.map((spec) => [spec.secid, spec]));
+
+  let cash = Number(account.cash);
+  let peak = Number(account.peak_equity);
+  const settled = new Set(
+    (await sql<{ day: string }>("select day::text as day from settled_days")).map((row) => row.day),
+  );
+  const days = [...new Set([...candles.values()].flat().map((candle) => candle.day))]
+    .filter((day) => day >= START_DAY)
+    .filter((day) => sessionFinished(sessionDate, exchangeTime, day))
+    .sort();
+
+  for (const day of days) {
+    if (settled.has(day)) continue;
+    const hasClose = [...candles.values()].some((series) => series.some((candle) => candle.day === day && candle.close));
+    if (!hasClose) continue;
+    const startCash = cash;
+    if ((await positionCount()) === 0) {
+      cash = await openDay(day, cash, specs, candles, false);
+      await setCash(cash, Math.max(peak, cash));
+    }
+    const open = await sql<Position>(
+      "select secid, side, lots, entry, entry_day::text as entry_day, go, mult from positions",
+    );
+    const missingClose = open.some((pos) => !candles.get(pos.secid)?.find((candle) => candle.day === day)?.close);
+    if (missingClose) continue;
+    cash = await closeAll(
+      day,
+      cash,
+      (pos) => candles.get(pos.secid)?.find((candle) => candle.day === day)?.close ?? null,
+      "закрытие дня",
+    );
+    await sql(
+      "insert into settled_days (day, equity, pnl) values ($1, $2, $3) on conflict (day) do nothing",
+      [day, cash, cash - startCash],
+    );
+    settled.add(day);
+    peak = Math.max(peak, cash);
+    await setCash(cash, peak);
+  }
+
+  const canOpenToday =
+    sessionDate >= START_DAY &&
+    !sessionFinished(sessionDate, exchangeTime, sessionDate) &&
+    !settled.has(sessionDate) &&
+    (await positionCount()) === 0 &&
+    [...candles.values()].some((series) => series.some((candle) => candle.day === sessionDate));
+
+  if (canOpenToday) {
+    cash = await openDay(sessionDate, cash, specs, candles, true);
+    peak = Math.max(peak, cash);
+    await setCash(cash, peak);
+  } else {
+    await sql("update account set cash = $1, peak_equity = $2, updated_at = now() where id = 1", [cash, peak]);
+  }
+}
+
+export function tick(): Promise<void> {
+  const next = chain.then(runTick, runTick);
+  chain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+export async function snapshot() {
+  let error: string | null = null;
+  try {
+    await tick();
+  } catch (err) {
+    error = err instanceof Error ? err.message : "ошибка обновления";
+    const cause = err instanceof Error && "cause" in err ? err.cause : null;
+    if (cause instanceof Error) error = `${error}: ${cause.message}`;
+  }
+  const account = await ensureAccount();
+  const now = moscowNow();
+  let specs: Spec[] = [];
+  let candles = new Map<string, Candle[]>();
+  let sessionDate = "";
+  let exchangeTime = "";
+  try {
+    const market = await loadMarket();
+    specs = market.specsList;
+    candles = market.candles;
+    sessionDate = market.sessionDate;
+    exchangeTime = market.exchangeTime;
+    if (market.stale) error = error ?? market.stale;
+  } catch (err) {
+    error = error ?? (err instanceof Error ? err.message : "нет данных биржи");
+  }
+  const specMap = new Map(specs.map((spec) => [spec.secid, spec]));
+  const positions = await sql<Position>(
+    "select secid, side, lots, entry, entry_day::text as entry_day, go, mult from positions",
+  );
+  const fills = await sql<{
+    day: string;
+    secid: string;
+    action: string;
+    side: number;
+    lots: number;
+    price: number;
+    fee: number;
+    pnl: number;
+    reason: string;
+    created_at: string;
+  }>(
+    "select day::text as day, secid, action, side, lots, price, fee, pnl, reason, created_at::text as created_at from fills order by id desc limit 200",
+  );
+  const decisions = await sql<{ day: string; secid: string; side: number; lots: number; reason: string }>(
+    "select day::text as day, secid, side, lots, reason from decisions order by id desc limit 40",
+  );
+  const days = await sql<{ day: string; equity: number; pnl: number }>(
+    "select day::text as day, equity, pnl from settled_days order by day",
+  );
+  const cash = Number(account.cash);
+  const marked = positions.map((pos) => {
+    const last = specMap.get(pos.secid)?.last ?? pos.entry;
+    return {
+      ...pos,
+      name: specMap.get(pos.secid)?.name ?? pos.secid,
+      last,
+      unrealized: pnlRub(pos.side, pos.lots, pos.entry, last, pos.mult),
+      margin: pos.go * pos.lots,
+    };
+  });
+  const unrealized = marked.reduce((sum, pos) => sum + pos.unrealized, 0);
+  const equity = cash + unrealized;
+  const margin = marked.reduce((sum, pos) => sum + pos.margin, 0);
+  const planDay =
+    sessionDate >= START_DAY && !sessionFinished(sessionDate, exchangeTime, sessionDate)
+      ? sessionDate
+      : nextSession(sessionDate || now.day);
+  const plan = specs.map((spec) => {
+    const series = candles.get(spec.secid) ?? [];
+    const side = planDay ? signal(closesBefore(series, planDay)) : 0;
+    const lots = spec.go > 0 ? Math.floor((cash * FRAC) / spec.go) : 0;
+    return {
+      secid: spec.secid,
+      name: spec.name,
+      side,
+      lots,
+      last: spec.last,
+      go: spec.go,
+      updated: spec.updated,
+    };
+  });
+  const planMargin = plan.reduce((sum, item) => sum + (item.lots > 0 && item.side ? item.go * item.lots : 0), 0);
+  const scale = planMargin > cash * MARGIN_CAP && planMargin > 0 ? (cash * MARGIN_CAP) / planMargin : 1;
+  return {
+    paper_only: true,
+    live_trading: false,
+    error,
+    now,
+    session_date: sessionDate,
+    exchange_time: exchangeTime,
+    start_equity: Number(account.start_equity),
+    started_on: String(account.started_on).slice(0, 10),
+    cash,
+    equity,
+    pnl: equity - Number(account.start_equity),
+    peak: Math.max(Number(account.peak_equity), equity),
+    drawdown: equity - Math.max(Number(account.peak_equity), equity),
+    margin,
+    free: equity - margin,
+    rule: "Каждый торговый день позиция открывается в сторону хода за 20 сессий. Вход по открытию, выход по закрытию сессии.",
+    plan_day: planDay,
+    plan: plan.map((item) => ({ ...item, lots: item.side ? Math.floor(item.lots * scale) : 0 })),
+    history: (await import("./history_check.json")).default,
+    specs: specs.map((spec) => ({
+      secid: spec.secid,
+      name: spec.name,
+      last: spec.last,
+      go: spec.go,
+      updated: spec.updated,
+    })),
+    positions: marked,
+    fills,
+    decisions,
+    days,
+  };
+}
+
+function nextSession(day: string): string {
+  const date = new Date(`${day}T12:00:00Z`);
+  for (let i = 1; i <= 5; i += 1) {
+    date.setUTCDate(date.getUTCDate() + 1);
+    const weekday = date.getUTCDay();
+    if (weekday >= 1 && weekday <= 5) return date.toISOString().slice(0, 10);
+  }
+  return day;
+}
