@@ -55,8 +55,8 @@ interface PaperCheck {
 }
 
 const SPANS: { id: SpanId; label: string; hint: string }[] = [
-  { id: 'train', label: 'Обучение 2020–2024', hint: 'правило выбрано только здесь' },
-  { id: 'later', label: '2025–2026', hint: 'этот отрезок уже смотрели раньше' },
+  { id: 'train', label: 'Обучение 2020–2024', hint: 'график и отбор на этом отрезке' },
+  { id: 'later', label: '2025–2026', hint: 'отрезок уже был открыт' },
   { id: 'recent', label: '19.08–18.12.2026', hint: 'последние месяцы' },
   { id: 'all', label: 'Вся история', hint: '2020–2026' },
 ]
