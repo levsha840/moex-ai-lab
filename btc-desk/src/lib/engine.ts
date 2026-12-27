@@ -1,19 +1,23 @@
 import history from "./history_check.json";
 import { sql } from "./db";
-import { boardClock, loadDaily, loadFutoi, loadSpec, moscowNow, NAME, SECID, type Candle, type FutoiBook, type Spec } from "./moex";
+import { boardClock, loadBars, loadFutoi, loadSpec, moscowNow, NAME, SECID, type Bar, type FutoiBook, type Spec } from "./moex";
 
 const START_EQUITY = 100_000;
 const START_DAY = "2026-12-28";
 const FRAC = 0.2;
 const MARGIN_CAP = 0.5;
 const FEE_SIDE = 1;
-const SPAN = 10;
+const LOOKBACK = 15;
+const THRESHOLD = 660;
+const SESSION_GAP_MIN = 180;
+const SESSION_IDLE_MIN = 75;
 
 type AccountRow = {
   start_equity: number;
   cash: number;
   peak_equity: number;
   started_on: string;
+  armed_at: string;
 };
 
 type Position = {
@@ -26,60 +30,139 @@ type Position = {
   mult: number;
 };
 
+type Decision = {
+  side: number;
+  reason: string;
+  move: number | null;
+  signal_at: string | null;
+};
+
 let chain: Promise<void> = Promise.resolve();
 
 function pnlRub(side: number, lots: number, entry: number, exit: number, mult: number): number {
   return (exit - entry) * mult * lots * side;
 }
 
-function sessionFinished(sessionDate: string, exchangeTime: string, day: string): boolean {
-  if (!sessionDate || !day) return false;
-  if (day < sessionDate) return true;
-  if (day > sessionDate) return false;
-  const cal = exchangeTime.slice(0, 10);
-  const hm = exchangeTime.slice(11, 16);
-  if (cal > day) return true;
-  if (cal === day && hm >= "23:50") return true;
-  return false;
+function stampMs(stamp: string): number {
+  const iso = stamp.includes("T") ? stamp : stamp.replace(" ", "T");
+  const withZone = /Z$|[+-]\d\d(?::?\d\d)?$/.test(iso) ? iso : `${iso}+03:00`;
+  return new Date(withZone).getTime();
 }
 
-export function momSide(candles: Candle[], day: string): { side: number; reason: string; ref: number | null; last: number | null } {
-  const hist = candles.filter((candle) => candle.day < day);
-  if (hist.length < SPAN + 1) return { side: 0, reason: "мало закрытых сессий для хода за 10 дней", ref: null, last: null };
-  const last = hist[hist.length - 1];
-  const ref = hist[hist.length - 1 - SPAN];
-  if (last.close > ref.close) {
-    return { side: 1, reason: `Закрытие ${last.day} выше уровня 10 сессий назад`, ref: ref.close, last: last.close };
+function addMinutes(stamp: string, minutes: number): string {
+  const ms = stampMs(stamp) + minutes * 60_000;
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Moscow",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const parts = Object.fromEntries(fmt.formatToParts(new Date(ms)).map((part) => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+}
+
+function moscowStamp(value: string): string {
+  const ms = stampMs(value);
+  if (!Number.isFinite(ms)) return value;
+  return addMinutes(new Date(ms).toISOString(), 0);
+}
+
+function clockStamp(exchangeTime: string): string {
+  const now = moscowNow();
+  const moscow = `${now.day} ${now.hm}:00`;
+  if (exchangeTime.length < 16) return moscow;
+  const exchange = exchangeTime.length >= 19 ? exchangeTime : `${exchangeTime}:00`;
+  return moscow > exchange ? moscow : exchange;
+}
+
+function splitSessions(bars: Bar[]): Bar[][] {
+  const sessions: Bar[][] = [];
+  let current: Bar[] = [];
+  let prev = "";
+  for (const bar of bars) {
+    if (prev && (stampMs(bar.begin) - stampMs(prev)) / 60_000 > SESSION_GAP_MIN) {
+      if (current.length) sessions.push(current);
+      current = [];
+    }
+    current.push(bar);
+    prev = bar.begin;
   }
-  if (last.close < ref.close) {
-    return { side: -1, reason: `Закрытие ${last.day} ниже уровня 10 сессий назад`, ref: ref.close, last: last.close };
+  if (current.length) sessions.push(current);
+  return sessions;
+}
+
+function sessionDay(session: Bar[]): string {
+  return session[0]?.begin.slice(0, 10) ?? "";
+}
+
+function closedBars(session: Bar[], now: string): Bar[] {
+  return session.filter((bar) => addMinutes(bar.begin, 10) <= now);
+}
+
+export function decide(session: Bar[], now: string, armedAt: string): Decision {
+  const closed = closedBars(session, now);
+  if (closed.length < LOOKBACK + 1) {
+    return { side: 0, reason: "мало закрытых 10-минутных свечей для хода за 15 свечей", move: null, signal_at: null };
   }
-  return { side: 0, reason: "Закрытие совпало с уровнем 10 сессий назад", ref: ref.close, last: last.close };
+  for (let i = LOOKBACK; i < closed.length; i += 1) {
+    const move = closed[i].close - closed[i - LOOKBACK].close;
+    if (Math.abs(move) < THRESHOLD) continue;
+    const signalAt = addMinutes(closed[i].begin, 10);
+    if (signalAt < armedAt) {
+      return {
+        side: 0,
+        reason: `Ход на ${Math.round(Math.abs(move))} пунктов был до запуска этого правила, эту сессию счёт пропускает`,
+        move,
+        signal_at: signalAt,
+      };
+    }
+    const side = move > 0 ? 1 : -1;
+    return {
+      side,
+      reason: `Закрытие 10-минутной свечи ${closed[i].begin.slice(11, 16)} ушло на ${Math.round(move)} пунктов от уровня 15 свечей назад`,
+      move,
+      signal_at: signalAt,
+    };
+  }
+  const last = closed[closed.length - 1];
+  const ref = closed[closed.length - 1 - LOOKBACK];
+  const move = last.close - ref.close;
+  return {
+    side: 0,
+    reason: `Ход за 15 десятиминуток ${Math.round(move)} пунктов, порог входа 660`,
+    move,
+    signal_at: null,
+  };
+}
+
+function sessionIdle(session: Bar[], now: string): boolean {
+  const last = session[session.length - 1];
+  if (!last) return true;
+  return (stampMs(now) - stampMs(last.begin)) / 60_000 >= SESSION_IDLE_MIN;
 }
 
 async function ensureAccount(): Promise<AccountRow> {
   const rows = await sql<AccountRow>(
-    "select start_equity, cash, peak_equity, started_on::text as started_on from account where id = 1",
+    "select start_equity, cash, peak_equity, started_on::text as started_on, armed_at::text as armed_at from account where id = 1",
   );
-  if (rows[0]) return rows[0];
+  if (rows[0]) return { ...rows[0], armed_at: moscowStamp(rows[0].armed_at) };
   await sql(
-    "insert into account (id, start_equity, cash, peak_equity, started_on) values (1, $1, $1, $1, $2) on conflict (id) do nothing",
+    "insert into account (id, start_equity, cash, peak_equity, started_on, armed_at) values (1, $1, $1, $1, $2, now()) on conflict (id) do nothing",
     [START_EQUITY, START_DAY],
   );
   const again = await sql<AccountRow>(
-    "select start_equity, cash, peak_equity, started_on::text as started_on from account where id = 1",
+    "select start_equity, cash, peak_equity, started_on::text as started_on, armed_at::text as armed_at from account where id = 1",
   );
-  return again[0];
+  return { ...again[0], armed_at: moscowStamp(again[0].armed_at) };
 }
 
 async function setCash(cash: number, peak: number): Promise<void> {
   await sql("update account set cash = $1, peak_equity = $2, updated_at = now() where id = 1", [cash, peak]);
   await sql("insert into equity_marks (equity) values ($1)", [cash]);
-}
-
-async function positionCount(): Promise<number> {
-  const rows = await sql<{ n: string }>("select count(*)::text as n from positions");
-  return Number(rows[0]?.n ?? 0);
 }
 
 function sizeLots(cash: number, go: number): number {
@@ -89,25 +172,19 @@ function sizeLots(cash: number, go: number): number {
   return Math.max(0, Math.min(raw, cap));
 }
 
-async function openDay(day: string, cash: number, spec: Spec, candles: Candle[], live: boolean): Promise<number> {
-  const decided = momSide(candles, day);
-  const candle = candles.find((item) => item.day === day);
-  const price = live ? (candle?.open ?? spec.last) : (candle?.open ?? null);
-  const lots = decided.side && price && spec.go > 0 ? sizeLots(cash, spec.go) : 0;
-  if (!decided.side || !price || lots < 1) {
-    return cash;
-  }
+async function openSide(day: string, cash: number, spec: Spec, side: number, price: number, reason: string): Promise<number> {
+  const lots = side && price > 0 && spec.go > 0 ? sizeLots(cash, spec.go) : 0;
+  if (!side || !price || lots < 1) return cash;
   const fee = FEE_SIDE * lots;
-  const next = cash - fee;
   await sql(
     "insert into positions (secid, side, lots, entry, entry_day, go, mult) values ($1, $2, $3, $4, $5, $6, $7) on conflict (secid) do nothing",
-    [SECID, decided.side, lots, price, day, spec.go, spec.mult],
+    [SECID, side, lots, price, day, spec.go, spec.mult],
   );
   await sql(
     "insert into fills (day, secid, action, side, lots, price, fee, pnl, reason) values ($1, $2, 'open', $3, $4, $5, $6, $7, $8)",
-    [day, SECID, decided.side, lots, price, fee, -fee, decided.reason],
+    [day, SECID, side, lots, price, fee, -fee, reason],
   );
-  return next;
+  return cash - fee;
 }
 
 async function closeAll(day: string, cash: number, price: number | null, reason: string): Promise<number> {
@@ -129,58 +206,64 @@ async function closeAll(day: string, cash: number, price: number | null, reason:
   return next;
 }
 
+async function settleDay(day: string, equity: number, pnl: number): Promise<void> {
+  await sql("insert into settled_days (day, equity, pnl) values ($1, $2, $3) on conflict (day) do nothing", [day, equity, pnl]);
+}
+
 async function runTick(): Promise<void> {
   if (process.env.MOEX_ENABLE_LIVE_TRADING === "true" || process.env.T_INVEST_EXECUTE === "true") {
     throw new Error("живая торговля запрещена");
   }
   const account = await ensureAccount();
   const spec = await loadSpec();
-  const candles = await loadDaily();
-  const { sessionDate, exchangeTime } = boardClock();
+  const clock = boardClock();
+  const now = clockStamp(clock.exchangeTime);
+  const fromDay = addMinutes(`${START_DAY} 00:00:00`, -3 * 24 * 60).slice(0, 10);
+  const bars = await loadBars(fromDay);
+  const sessions = splitSessions(bars);
+  const current = sessions[sessions.length - 1] ?? [];
+  const day = sessionDay(current) || clock.sessionDate || now.slice(0, 10);
+  const idle = sessionIdle(current, now);
 
   let cash = Number(account.cash);
   let peak = Number(account.peak_equity);
-  const settled = new Set((await sql<{ day: string }>("select day::text as day from settled_days")).map((row) => row.day));
-  const days = candles
-    .map((candle) => candle.day)
-    .filter((day) => day >= START_DAY)
-    .filter((day) => sessionFinished(sessionDate, exchangeTime, day))
-    .sort();
+  const positions = await sql<Position>(
+    "select secid, side, lots, entry, entry_day::text as entry_day, go, mult from positions",
+  );
+  const open = positions[0];
 
-  for (const day of days) {
-    if (settled.has(day)) continue;
-    const candle = candles.find((item) => item.day === day);
-    if (!candle?.close) continue;
+  if (open && (idle || open.entry_day.slice(0, 10) !== day)) {
+    const exitDay = open.entry_day.slice(0, 10);
     const startCash = cash;
-    if ((await positionCount()) === 0) {
-      cash = await openDay(day, cash, spec, candles, false);
-      await setCash(cash, Math.max(peak, cash));
+    const exit = current[current.length - 1]?.close ?? spec.last ?? null;
+    cash = await closeAll(exitDay, cash, exit, "конец сессии, позиция внутри дня закрыта");
+    peak = Math.max(peak, cash);
+    await settleDay(exitDay, cash, cash - startCash);
+    await setCash(cash, peak);
+  }
+
+  const stillOpen = await sql<Position>(
+    "select secid, side, lots, entry, entry_day::text as entry_day, go, mult from positions",
+  );
+  if (!stillOpen[0] && !idle && current.length && day >= START_DAY) {
+    const decided = decide(current, now, account.armed_at);
+    const price = spec.last ?? current[current.length - 1]?.close ?? 0;
+    if (decided.side && price) {
+      const before = cash;
+      cash = await openSide(day, cash, spec, decided.side, price, decided.reason);
+      if (cash !== before) {
+        peak = Math.max(peak, cash);
+        await setCash(cash, peak);
+      }
     }
-    cash = await closeAll(day, cash, candle.close, "закрытие дня");
-    await sql("insert into settled_days (day, equity, pnl) values ($1, $2, $3) on conflict (day) do nothing", [
-      day,
-      cash,
-      cash - startCash,
-    ]);
-    settled.add(day);
-    peak = Math.max(peak, cash);
-    await setCash(cash, peak);
+  } else if (!stillOpen[0] && idle && day >= START_DAY) {
+    const settled = await sql<{ day: string }>("select day::text as day from settled_days where day = $1", [day]);
+    if (!settled[0]) {
+      await settleDay(day, cash, 0);
+    }
   }
 
-  const canOpenToday =
-    sessionDate >= START_DAY &&
-    !sessionFinished(sessionDate, exchangeTime, sessionDate) &&
-    !settled.has(sessionDate) &&
-    (await positionCount()) === 0 &&
-    candles.some((candle) => candle.day === sessionDate);
-
-  if (canOpenToday) {
-    cash = await openDay(sessionDate, cash, spec, candles, true);
-    peak = Math.max(peak, cash);
-    await setCash(cash, peak);
-  } else {
-    await sql("update account set cash = $1, peak_equity = $2, updated_at = now() where id = 1", [cash, peak]);
-  }
+  await sql("update account set cash = $1, peak_equity = $2, updated_at = now() where id = 1", [cash, peak]);
 }
 
 export function tick(): Promise<void> {
@@ -208,11 +291,12 @@ export async function snapshot() {
   const account = await ensureAccount();
   const now = moscowNow();
   let spec: Spec | null = null;
-  let candles: Candle[] = [];
+  let bars: Bar[] = [];
   let futoi: FutoiBook | null = null;
   try {
     spec = await loadSpec();
-    candles = await loadDaily();
+    const fromDay = addMinutes(`${START_DAY} 00:00:00`, -3 * 24 * 60).slice(0, 10);
+    bars = await loadBars(fromDay);
   } catch (err) {
     error = error ?? (err instanceof Error ? err.message : "нет рынка");
   }
@@ -222,6 +306,11 @@ export async function snapshot() {
     futoi = null;
   }
   const clock = boardClock();
+  const stamp = clockStamp(clock.exchangeTime);
+  const sessions = splitSessions(bars);
+  const current = sessions[sessions.length - 1] ?? [];
+  const idle = sessionIdle(current, stamp);
+  const decided = current.length ? decide(current, stamp, account.armed_at) : { side: 0, reason: "нет 10-минутных свечей текущей сессии", move: null, signal_at: null };
   const positions = await sql<Position>(
     "select secid, side, lots, entry, entry_day::text as entry_day, go, mult from positions",
   );
@@ -259,19 +348,22 @@ export async function snapshot() {
   const cash = Number(account.cash);
   const equity = cash + unrealized;
   const margin = marked.reduce((sum, pos) => sum + pos.margin, 0);
-  const planDay = clock.sessionDate || now.day;
-  const decided = momSide(candles, planDay);
+  const planDay = sessionDay(current) || clock.sessionDate || now.day;
+  const planSide = marked[0]?.side ?? (idle ? 0 : decided.side);
   const lots = spec ? sizeLots(cash, spec.go) : 0;
-  const closed = days.filter((row) => Number(row.pnl) !== 0 || true);
   const plus = days.filter((row) => Number(row.pnl) > 0).length;
   const minus = days.filter((row) => Number(row.pnl) < 0).length;
   const flat = days.filter((row) => Number(row.pnl) === 0).length;
   const agents = [
     {
       name: "Цена",
-      conclusion: decided.side
-        ? `Сторона на сессию: ${sideWord(decided.side)}. ${decided.reason}.`
-        : decided.reason,
+      conclusion: marked[0]
+        ? `Позиция ${sideWord(marked[0].side)} открыта по 10-минутным свечам и держится до конца сессии.`
+        : idle
+          ? "Сессия закончилась. Новая сделка будет после хода на 10-минутных свечах следующей сессии."
+          : decided.side
+            ? `Сигнал на сессию: ${sideWord(decided.side)}. ${decided.reason}.`
+            : decided.reason,
     },
     {
       name: "Физики и юрики",
@@ -288,8 +380,8 @@ export async function snapshot() {
     {
       name: "День",
       conclusion: days.length
-        ? `Закрытых дней ${closed.length}: в плюсе ${plus}, в минусе ${minus}, без сделки ${flat}.`
-        : "Закрытых дней на этом счёте ещё нет. Доход считается после закрытия сессии.",
+        ? `Закрытых дней ${days.length}: в плюсе ${plus}, в минусе ${minus}, без сделки ${flat}.`
+        : "Закрытых дней на этом счёте ещё нет. Доход дня считается после закрытия внутридневной позиции.",
     },
   ];
   return {
@@ -308,16 +400,16 @@ export async function snapshot() {
     drawdown: equity - Math.max(Number(account.peak_equity), equity),
     margin,
     free: equity - margin,
-    rule: "Каждый торговый день счёт открывает биткоин BTCUSDF в сторону хода за 10 закрытых сессий. Вход по открытию, выход по закрытию той же сессии. Размер: 20% капитала на гарантийное обеспечение, не больше 50%. Комиссия модели 1 ₽ за лот на вход и 1 ₽ за лот на выход. Цель правила — положительный средний день. Отдельный день может закрыться в минус.",
+    rule: "Счёт спекулирует биткоином BTCUSDF внутри сессии по 10-минутным свечам. Если закрытие ушло от закрытия 15 свечей назад на 660 пунктов или больше, счёт входит в сторону этого хода. Размер: 20% капитала на гарантийное обеспечение, не больше 50%. Позиция держится до конца сессии и через ночь не переносится. Комиссия модели 1 ₽ за лот на вход и 1 ₽ за лот на выход. Если хода на 660 пунктов нет, день проходит без сделки. Отдельный день может закрыться в минус.",
     plan_day: planDay,
     plan: {
       secid: SECID,
       name: NAME,
-      side: decided.side,
-      lots: decided.side ? lots : 0,
+      side: planSide,
+      lots: planSide ? (marked[0]?.lots ?? lots) : 0,
       last: spec?.last ?? null,
       go: spec?.go ?? 0,
-      reason: decided.reason,
+      reason: marked[0] ? "позиция открыта и держится до конца сессии" : idle ? "сессия закончилась, счёт вне рынка" : decided.reason,
     },
     positions: marked,
     fills,

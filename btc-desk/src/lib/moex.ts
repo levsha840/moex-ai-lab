@@ -19,6 +19,8 @@ export type Spec = {
 
 export type Candle = { day: string; open: number; close: number; high: number; low: number };
 
+export type Bar = { begin: string; open: number; close: number; high: number; low: number };
+
 export type FutoiBook = {
   tradedate: string;
   tradetime: string;
@@ -96,6 +98,34 @@ export async function loadSpec(): Promise<Spec> {
     offer: num(market.OFFER),
     updated: market.UPDATETIME ? String(market.UPDATETIME) : null,
   };
+}
+
+export async function loadBars(fromDay: string): Promise<Bar[]> {
+  const out: Bar[] = [];
+  let start = 0;
+  for (let page = 0; page < 8; page += 1) {
+    const payload = (await requestJson(
+      `${ISS}/engines/futures/markets/forts/securities/${SECID}/candles.json?iss.meta=off&interval=10&from=${fromDay}&start=${start}`,
+    )) as { candles: { columns: string[]; data: unknown[][] } };
+    const chunk = rows(payload.candles);
+    for (const row of chunk) {
+      const open = num(row.open);
+      const close = num(row.close);
+      const begin = String(row.begin ?? "");
+      if (!open || !close || begin.length < 16) continue;
+      out.push({
+        begin,
+        open,
+        close,
+        high: num(row.high) ?? close,
+        low: num(row.low) ?? close,
+      });
+    }
+    if (chunk.length < 500) break;
+    start += chunk.length;
+  }
+  const byBegin = new Map(out.map((bar) => [bar.begin, bar]));
+  return [...byBegin.values()].sort((a, b) => a.begin.localeCompare(b.begin));
 }
 
 export async function loadDaily(): Promise<Candle[]> {
