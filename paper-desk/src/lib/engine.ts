@@ -1,4 +1,5 @@
 import { sql } from "./db";
+import { analyze, priceSide, type Analysis } from "./agents";
 import { loadMarket, moscowNow, type Candle, type Spec } from "./moex";
 
 const START_EQUITY = 1_000_000;
@@ -30,18 +31,7 @@ function pnlRub(side: number, lots: number, entry: number, exit: number, mult: n
   return (exit - entry) * mult * lots * side;
 }
 
-function signal(closes: number[]): number {
-  if (closes.length < 21) return 0;
-  const prev = closes[closes.length - 1];
-  const base = closes[closes.length - 21];
-  if (prev > base) return 1;
-  if (prev < base) return -1;
-  return 0;
-}
-
-function closesBefore(candles: Candle[], day: string): number[] {
-  return candles.filter((candle) => candle.day < day).map((candle) => candle.close);
-}
+let analysisMemo: { at: number; value: Analysis } | null = null;
 
 function sessionFinished(sessionDate: string, exchangeTime: string, day: string): boolean {
   if (!sessionDate || !day) return false;
@@ -99,7 +89,8 @@ async function openDay(
   const planned: { spec: Spec; side: number; price: number; reason: string }[] = [];
   for (const spec of specs.values()) {
     const series = candles.get(spec.secid) ?? [];
-    const side = signal(closesBefore(series, day));
+    const decided = priceSide(series, day);
+    const side = decided.side;
     const candle = series.find((item) => item.day === day);
     const price = live ? (candle?.open ?? spec.last) : (candle?.open ?? null);
     if (!side || !price || spec.go <= 0) {
@@ -107,7 +98,7 @@ async function openDay(
         day,
         spec.secid,
         side,
-        !side ? "нет хода за 20 сессий" : "нет цены входа",
+        !side ? decided.reason : "нет цены входа",
       ]);
       continue;
     }
@@ -115,7 +106,7 @@ async function openDay(
       spec,
       side,
       price,
-      reason: side > 0 ? "закрытие выше уровня 20 сессий назад" : "закрытие ниже уровня 20 сессий назад",
+      reason: decided.reason,
     });
   }
   let sized = planned.map((item) => ({ ...item, lots: Math.floor((cash * FRAC) / item.spec.go) }));
@@ -226,6 +217,8 @@ async function runTick(): Promise<void> {
     await setCash(cash, peak);
   }
 
+  await refreshAnalysis(sessionDate, specsList, candles, cash, peak);
+
   const canOpenToday =
     sessionDate >= START_DAY &&
     !sessionFinished(sessionDate, exchangeTime, sessionDate) &&
@@ -318,9 +311,11 @@ export async function snapshot() {
     sessionDate >= START_DAY && !sessionFinished(sessionDate, exchangeTime, sessionDate)
       ? sessionDate
       : nextSession(sessionDate || now.day);
-  const plan = specs.map((spec) => {
+  const held = new Set(positions.map((pos) => pos.secid));
+  const planSpecs = positions.length ? specs.filter((spec) => held.has(spec.secid)) : specs;
+  const plan = planSpecs.map((spec) => {
     const series = candles.get(spec.secid) ?? [];
-    const side = planDay ? signal(closesBefore(series, planDay)) : 0;
+    const side = planDay ? priceSide(series, planDay).side : 0;
     const lots = spec.go > 0 ? Math.floor((cash * FRAC) / spec.go) : 0;
     return {
       secid: spec.secid,
@@ -350,7 +345,8 @@ export async function snapshot() {
     drawdown: equity - Math.max(Number(account.peak_equity), equity),
     margin,
     free: equity - margin,
-    rule: "Каждый торговый день позиция открывается в сторону хода за 20 сессий. Вход по открытию, выход по закрытию сессии.",
+    rule: "Каждый торговый день позиция открывается в сторону хода за 20 сессий по восьми вечным контрактам: доллар, евро, юань, золото, индекс, биткоин, эфир и солана. Если прошлая сессия уже прошла больше 2% в ту же сторону, вход пропускается. Вход по открытию, выход по закрытию сессии. Агенты читают цену, позиции физиков и юриков, стакан, сообщения биржи, отбор бумаг и состояние счёта. Новые бумаги входят со следующей сессии, когда счёт снова плоский.",
+    analysis: analysisMemo?.value ?? (await readAnalysis()),
     plan_day: planDay,
     plan: plan.map((item) => ({ ...item, lots: item.side ? Math.floor(item.lots * scale) : 0 })),
     history: (await import("./history_check.json")).default,
@@ -366,6 +362,62 @@ export async function snapshot() {
     decisions,
     days,
   };
+}
+
+async function refreshAnalysis(
+  day: string,
+  specsList: Spec[],
+  candles: Map<string, Candle[]>,
+  cash: number,
+  peak: number,
+): Promise<void> {
+  if (!day || (analysisMemo && Date.now() - analysisMemo.at < 60_000)) return;
+  await sql(
+    `create table if not exists agent_reports (
+      id serial primary key,
+      created_at timestamptz not null default now(),
+      payload text not null
+    )`,
+  );
+  const positions = await sql<Position>(
+    "select secid, side, lots, entry, entry_day::text as entry_day, go, mult from positions",
+  );
+  const specMap = new Map(specsList.map((spec) => [spec.secid, spec]));
+  const marked = positions.map((pos) => {
+    const last = specMap.get(pos.secid)?.last ?? pos.entry;
+    return {
+      secid: pos.secid,
+      side: pos.side,
+      lots: pos.lots,
+      unrealized: pnlRub(pos.side, pos.lots, pos.entry, last, pos.mult),
+    };
+  });
+  const unrealized = marked.reduce((sum, pos) => sum + pos.unrealized, 0);
+  const equity = cash + unrealized;
+  const margin = positions.reduce((sum, pos) => sum + pos.go * pos.lots, 0);
+  try {
+    const value = await analyze({
+      day,
+      specs: specsList,
+      candles,
+      desk: { equity, cash, margin, drawdown: equity - Math.max(peak, equity), positions: marked },
+    });
+    analysisMemo = { at: Date.now(), value };
+    await sql("insert into agent_reports (payload) values ($1)", [JSON.stringify(value)]);
+    await sql("delete from agent_reports where id < (select coalesce(max(id), 0) - 20 from agent_reports)");
+  } catch {
+    // Trading stays on the price rule if a source does not answer.
+  }
+}
+
+async function readAnalysis(): Promise<Analysis | null> {
+  try {
+    const rows = await sql<{ payload: string }>("select payload from agent_reports order by id desc limit 1");
+    if (!rows[0]) return null;
+    return JSON.parse(rows[0].payload) as Analysis;
+  } catch {
+    return null;
+  }
 }
 
 function nextSession(day: string): string {

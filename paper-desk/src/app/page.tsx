@@ -24,6 +24,11 @@ type State = {
   positions: { secid: string; name: string; side: number; lots: number; entry: number; last: number; unrealized: number; margin: number }[];
   fills: { day: string; secid: string; action: string; side: number; lots: number; price: number; fee: number; pnl: number; reason: string; created_at: string }[];
   decisions: { day: string; secid: string; side: number; lots: number; reason: string }[];
+  analysis: {
+    updated: string;
+    agents: { id: string; name: string; conclusion: string; lines: { secid: string; vote: number; note: string }[] }[];
+    decisions: { secid: string; side: number; reason: string }[];
+  } | null;
   days: { day: string; equity: number; pnl: number }[];
   specs: { secid: string; name: string; last: number | null; go: number; updated: string | null }[];
   history: {
@@ -133,7 +138,49 @@ export default function Page() {
       </section>
 
       <section>
-        <h2>План на сессию {state.plan_day}</h2>
+        <h2>Разбор агентов</h2>
+        {!state.analysis ? <p>Разбор ещё не записан.</p> : (
+          <>
+            <p>Обновлён {moscowStamp(state.analysis.updated)}. Сторону задаёт правило цены. Остальные агенты разбирают источники и состояние счёта.</p>
+            {state.analysis.agents.map((agent) => (
+              <div key={agent.id} style={{ marginTop: 12 }}>
+                <h2>{agent.name}</h2>
+                <p>{agent.conclusion}</p>
+                {agent.lines.length ? (
+                  <table className="wrap">
+                    <thead><tr><th>Инструмент</th><th>Вывод</th></tr></thead>
+                    <tbody>
+                      {agent.lines.map((line) => (
+                        <tr key={`${agent.id}-${line.secid}`}>
+                          <td>{line.secid}</td>
+                          <td className={line.vote > 0 ? "up" : line.vote < 0 ? "down" : ""}>{line.note}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : null}
+              </div>
+            ))}
+            <h2>Решение по инструментам</h2>
+            <table className="wrap">
+              <thead><tr><th>Инструмент</th><th>Сторона</th><th>Почему</th></tr></thead>
+              <tbody>
+                {state.analysis.decisions.map((row) => (
+                  <tr key={row.secid}>
+                    <td>{row.secid}</td>
+                    <td className={row.side > 0 ? "up" : row.side < 0 ? "down" : ""}>{sideText(row.side)}</td>
+                    <td>{row.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </section>
+
+      <section>
+        <h2>{state.positions.length ? `Открытая сессия ${state.plan_day}` : `План на сессию ${state.plan_day}`}</h2>
+        {state.positions.length ? <p>Эфир и солана входят со следующей сессии, когда счёт снова будет без позиций.</p> : null}
         <table>
           <thead><tr><th>Инструмент</th><th>Последняя</th><th>ГО</th><th>Сторона</th><th>Лоты</th></tr></thead>
           <tbody>

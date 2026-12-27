@@ -29,6 +29,8 @@ export const UNIVERSE = [
   { secid: "GLDRUBF", name: "Золото/рубль, вечный" },
   { secid: "IMOEXF", name: "Индекс Мосбиржи, вечный" },
   { secid: "BTCUSDF", name: "Биткоин, вечный" },
+  { secid: "ETHUSDF", name: "Эфир, вечный" },
+  { secid: "SOLUSDF", name: "Солана, вечный" },
 ] as const;
 
 export type Spec = {
@@ -44,24 +46,36 @@ export type Spec = {
   updated: string | null;
 };
 
-export type Candle = { day: string; open: number; close: number };
+export type Candle = { day: string; open: number; close: number; high?: number; low?: number; volume?: number };
 
-async function issOnce(url: string): Promise<unknown> {
-  const { Agent, fetch: undiciFetch } = await import("undici");
-  const response = await undiciFetch(url, {
-    dispatcher: new Agent({ connect: { ca: moexCa(), rejectUnauthorized: true } }),
-    headers: { accept: "application/json", "user-agent": "paper-desk" },
-  });
-  if (!response.ok) throw new Error(`MOEX ${response.status}`);
-  return response.json();
-}
+export type FutoiBook = {
+  ticker: string;
+  tradedate: string;
+  tradetime: string;
+  fiz: number;
+  fizLong: number;
+  fizShort: number;
+  yur: number;
+  delayed: boolean;
+};
+
+export type NewsItem = { title: string; published: string };
 
 async function iss(path: string): Promise<unknown> {
-  const url = `${ISS}${path}`;
+  return requestJson(`${ISS}${path}`);
+}
+
+async function requestJson(url: string, headers: Record<string, string> = {}): Promise<unknown> {
   let last: unknown;
-  for (let attempt = 0; attempt < 6; attempt += 1) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
-      return await issOnce(url);
+      const { Agent, fetch: undiciFetch } = await import("undici");
+      const response = await undiciFetch(url, {
+        dispatcher: new Agent({ connect: { ca: moexCa(), rejectUnauthorized: true } }),
+        headers: { accept: "application/json", "user-agent": "paper-desk", ...headers },
+      });
+      if (!response.ok) throw new Error(`MOEX ${response.status}`);
+      return await response.json();
     } catch (error) {
       last = error;
       await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
@@ -131,7 +145,14 @@ export async function loadDaily(secid: string): Promise<Candle[]> {
       const close = num(row.close);
       const begin = String(row.begin ?? "");
       if (!open || !close || begin.length < 10) continue;
-      out.push({ day: begin.slice(0, 10), open, close });
+      out.push({
+        day: begin.slice(0, 10),
+        open,
+        close,
+        high: num(row.high) ?? undefined,
+        low: num(row.low) ?? undefined,
+        volume: num(row.volume) ?? undefined,
+      });
     }
     if (chunk.length < 500) break;
     start += chunk.length;
@@ -226,6 +247,71 @@ async function loadMarketUncached(): Promise<{
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
   return { specsList, candles, stale, sessionDate: lastBoard.sessionDate, exchangeTime: lastBoard.exchangeTime };
+}
+
+const FUTOI_TICKER: Record<string, string> = {
+  USDRUBF: "USDRUBF",
+  EURRUBF: "EURRUBF",
+  CNYRUBF: "CNYRUBF",
+  GLDRUBF: "GLDRUBF",
+  IMOEXF: "IMOEXF",
+  BTCUSDF: "BT",
+  ETHUSDF: "EH",
+  SOLUSDF: "SO",
+};
+
+function futoiFromRows(ticker: string, raw: Record<string, unknown>[], delayed: boolean): FutoiBook | null {
+  if (!raw.length) return null;
+  const newest = raw.reduce((best, row) => {
+    const stamp = `${row.tradedate ?? ""} ${row.tradetime ?? ""}`;
+    const bestStamp = `${best.tradedate ?? ""} ${best.tradetime ?? ""}`;
+    return stamp > bestStamp ? row : best;
+  });
+  const stampDate = String(newest.tradedate ?? "");
+  const stampTime = String(newest.tradetime ?? "");
+  const slice = raw.filter((row) => String(row.tradedate ?? "") === stampDate && String(row.tradetime ?? "") === stampTime);
+  const fiz = slice.find((row) => String(row.clgroup) === "FIZ");
+  const yur = slice.find((row) => String(row.clgroup) === "YUR");
+  if (!fiz && !yur) return null;
+  return {
+    ticker,
+    tradedate: stampDate,
+    tradetime: stampTime,
+    fiz: num(fiz?.pos) ?? 0,
+    fizLong: num(fiz?.pos_long) ?? 0,
+    fizShort: num(fiz?.pos_short) ?? 0,
+    yur: num(yur?.pos) ?? 0,
+    delayed,
+  };
+}
+
+export async function loadFutoi(secid: string): Promise<FutoiBook | null> {
+  const ticker = FUTOI_TICKER[secid] ?? secid;
+  const token = process.env.MOEX_ALGOPACK_TOKEN?.trim() ?? "";
+  if (token) {
+    const payload = (await requestJson(
+      `https://apim.moex.com/iss/analyticalproducts/futoi/securities/${ticker.toLowerCase()}.json?iss.meta=off&iss.only=futoi&latest=1`,
+      { Authorization: `Bearer ${token}` },
+    )) as { futoi?: { columns: string[]; data: unknown[][] } };
+    const book = payload.futoi ? futoiFromRows(ticker, rows(payload.futoi), false) : null;
+    if (book) return book;
+  }
+  const payload = (await iss(
+    `/analyticalproducts/futoi/securities/${ticker.toLowerCase()}.json?iss.meta=off&iss.only=futoi&latest=1`,
+  )) as { futoi?: { columns: string[]; data: unknown[][] } };
+  if (!payload.futoi) return null;
+  return futoiFromRows(ticker, rows(payload.futoi), true);
+}
+
+export async function loadNews(): Promise<NewsItem[]> {
+  const payload = (await iss("/sitenews.json?iss.meta=off")) as {
+    sitenews?: { columns: string[]; data: unknown[][] };
+  };
+  if (!payload.sitenews) return [];
+  return rows(payload.sitenews)
+    .map((row) => ({ title: String(row.title ?? ""), published: String(row.published_at ?? "") }))
+    .filter((item) => item.title)
+    .slice(0, 30);
 }
 
 export function moscowNow(): { day: string; hm: string; weekday: number } {
