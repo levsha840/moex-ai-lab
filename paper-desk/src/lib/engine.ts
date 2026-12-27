@@ -311,7 +311,9 @@ export async function snapshot() {
     sessionDate >= START_DAY && !sessionFinished(sessionDate, exchangeTime, sessionDate)
       ? sessionDate
       : nextSession(sessionDate || now.day);
-  const plan = specs.map((spec) => {
+  const held = new Set(positions.map((pos) => pos.secid));
+  const planSpecs = positions.length ? specs.filter((spec) => held.has(spec.secid)) : specs;
+  const plan = planSpecs.map((spec) => {
     const series = candles.get(spec.secid) ?? [];
     const side = planDay ? priceSide(series, planDay).side : 0;
     const lots = spec.go > 0 ? Math.floor((cash * FRAC) / spec.go) : 0;
@@ -343,7 +345,7 @@ export async function snapshot() {
     drawdown: equity - Math.max(Number(account.peak_equity), equity),
     margin,
     free: equity - margin,
-    rule: "Каждый торговый день позиция открывается в сторону хода за 20 сессий. Если прошлая сессия уже прошла больше 2% в ту же сторону, вход по инструменту пропускается. Вход по открытию, выход по закрытию сессии. Агенты читают цену, позиции физиков и юриков, стакан, сообщения биржи и состояние счёта.",
+    rule: "Каждый торговый день позиция открывается в сторону хода за 20 сессий по восьми вечным контрактам: доллар, евро, юань, золото, индекс, биткоин, эфир и солана. Если прошлая сессия уже прошла больше 2% в ту же сторону, вход пропускается. Вход по открытию, выход по закрытию сессии. Агенты читают цену, позиции физиков и юриков, стакан, сообщения биржи, отбор бумаг и состояние счёта. Новые бумаги входят со следующей сессии, когда счёт снова плоский.",
     analysis: analysisMemo?.value ?? (await readAnalysis()),
     plan_day: planDay,
     plan: plan.map((item) => ({ ...item, lots: item.side ? Math.floor(item.lots * scale) : 0 })),

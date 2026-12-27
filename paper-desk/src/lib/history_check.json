@@ -1,15 +1,15 @@
 {
-  "rule": "mom20-skip-extend-2pct",
+  "rule": "mom20-skip-extend-2pct-eth-sol",
   "start_equity": 1000000,
   "frac": 0.08,
   "margin_cap": 0.7,
   "fee_round_trip_per_lot": 2,
-  "universe": ["USDRUBF", "EURRUBF", "CNYRUBF", "GLDRUBF", "IMOEXF", "BTCUSDF"],
-  "note": "Историческая проверка: ход за 20 сессий, вход пропускается, если прошлая сессия уже прошла больше 2% в ту же сторону. Счёт с текущим шагом цены и гарантийным обеспечением. Это не сделки виртуального счёта. Порог 2% выбран по этим же годам. BTCUSDF в истории есть только с 22 сентября 2026.",
+  "universe": ["USDRUBF", "EURRUBF", "CNYRUBF", "GLDRUBF", "IMOEXF", "BTCUSDF", "ETHUSDF", "SOLUSDF"],
+  "note": "Историческая проверка: ход за 20 сессий, вход пропускается, если прошлая сессия уже прошла больше 2% в ту же сторону. Счёт с текущим шагом цены и гарантийным обеспечением. Это не сделки виртуального счёта. Порог 2% выбран по этим же годам. BTCUSDF, ETHUSDF и SOLUSDF в истории есть только с 22 сентября 2026.",
   "spans": [
     {"name": "2024", "end_equity": 1362069, "pnl": 362069, "min_equity": 926249, "max_drawdown": -457890},
     {"name": "2025", "end_equity": 1879930, "pnl": 879930, "min_equity": 978872, "max_drawdown": -573681},
-    {"name": "2026 до 25.12", "end_equity": 2462712, "pnl": 1462712, "min_equity": 970124, "max_drawdown": -558858},
-    {"name": "26.12.2025–25.12.2026", "end_equity": 2572746, "pnl": 1572746, "min_equity": 998026, "max_drawdown": -580588}
+    {"name": "2026 до 25.12", "end_equity": 2897882, "pnl": 1897882, "min_equity": 970124, "max_drawdown": -558858},
+    {"name": "26.12.2025–25.12.2026", "end_equity": 3023561, "pnl": 2023561, "min_equity": 998026, "max_drawdown": -580588}
   ]
 }

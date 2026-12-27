@@ -179,7 +179,8 @@ export default function Page() {
       </section>
 
       <section>
-        <h2>План на сессию {state.plan_day}</h2>
+        <h2>{state.positions.length ? `Открытая сессия ${state.plan_day}` : `План на сессию ${state.plan_day}`}</h2>
+        {state.positions.length ? <p>Эфир и солана входят со следующей сессии, когда счёт снова будет без позиций.</p> : null}
         <table>
           <thead><tr><th>Инструмент</th><th>Последняя</th><th>ГО</th><th>Сторона</th><th>Лоты</th></tr></thead>
           <tbody>

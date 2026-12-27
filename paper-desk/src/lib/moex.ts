@@ -29,6 +29,8 @@ export const UNIVERSE = [
   { secid: "GLDRUBF", name: "Золото/рубль, вечный" },
   { secid: "IMOEXF", name: "Индекс Мосбиржи, вечный" },
   { secid: "BTCUSDF", name: "Биткоин, вечный" },
+  { secid: "ETHUSDF", name: "Эфир, вечный" },
+  { secid: "SOLUSDF", name: "Солана, вечный" },
 ] as const;
 
 export type Spec = {
@@ -254,6 +256,8 @@ const FUTOI_TICKER: Record<string, string> = {
   GLDRUBF: "GLDRUBF",
   IMOEXF: "IMOEXF",
   BTCUSDF: "BT",
+  ETHUSDF: "EH",
+  SOLUSDF: "SO",
 };
 
 function futoiFromRows(ticker: string, raw: Record<string, unknown>[], delayed: boolean): FutoiBook | null {
