@@ -23,6 +23,7 @@ export type TopTab =
   | 'scientist'  // Аналитика (legacy)
   | 'knowledge'  // База знаний (legacy)
   | 'settings'   // Настройки
+  | 'paper'      // Бумажная проверка Si
 
 export type BottomTab = 'trades' | 'history' | 'positions' | 'activity' | 'aibrain'
 
