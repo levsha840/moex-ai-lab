@@ -22,7 +22,7 @@ type State = {
   plan_day: string;
   plan: { secid: string; name: string; side: number; lots: number; last: number | null; go: number }[];
   positions: { secid: string; name: string; side: number; lots: number; entry: number; last: number; unrealized: number; margin: number }[];
-  fills: { day: string; secid: string; action: string; side: number; lots: number; price: number; fee: number; pnl: number; reason: string }[];
+  fills: { day: string; secid: string; action: string; side: number; lots: number; price: number; fee: number; pnl: number; reason: string; created_at: string }[];
   decisions: { day: string; secid: string; side: number; lots: number; reason: string }[];
   days: { day: string; equity: number; pnl: number }[];
   specs: { secid: string; name: string; last: number | null; go: number; updated: string | null }[];
@@ -39,6 +39,21 @@ const px = (value: number | null) =>
   value === null ? "—" : new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 4 }).format(value);
 
 const sideText = (side: number) => (side > 0 ? "лонг" : side < 0 ? "шорт" : "нет");
+
+const moscowStamp = (value: string) => {
+  const normalized = (value.includes("T") ? value : value.replace(" ", "T")).replace(/([+-]\d{2})$/, "$1:00");
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow",
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).format(date) + " МСК";
+};
 
 export default function Page() {
   const [state, setState] = useState<State | null>(null);
@@ -160,10 +175,11 @@ export default function Page() {
         <h2>Журнал сделок</h2>
         {state.fills.length === 0 ? <p>Сделок ещё нет. Первая сессия счёта — 28 декабря 2026.</p> : (
           <table>
-            <thead><tr><th>День</th><th>Инструмент</th><th>Действие</th><th>Лоты</th><th>Цена</th><th>Результат</th><th>Почему</th></tr></thead>
+            <thead><tr><th>Время записи</th><th>Сессия</th><th>Инструмент</th><th>Действие</th><th>Лоты</th><th>Цена</th><th>Результат</th><th>Почему</th></tr></thead>
             <tbody>
               {state.fills.map((row, index) => (
                 <tr key={`${row.day}-${row.secid}-${row.action}-${index}`}>
+                  <td>{moscowStamp(row.created_at)}</td>
                   <td>{row.day}</td>
                   <td>{row.secid}</td>
                   <td>{row.action === "open" ? "вход" : "выход"} {sideText(row.side)}</td>

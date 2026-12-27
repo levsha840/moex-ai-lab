@@ -165,7 +165,32 @@ async function recall<T>(key: string): Promise<T | null> {
   }
 }
 
+let marketMemo: { at: number; value: Awaited<ReturnType<typeof loadMarketFresh>> } | null = null;
+
+async function loadMarketFresh(): Promise<{
+  specsList: Spec[];
+  candles: Map<string, Candle[]>;
+  stale: string | null;
+  sessionDate: string;
+  exchangeTime: string;
+}> {
+  return loadMarketUncached();
+}
+
 export async function loadMarket(): Promise<{
+  specsList: Spec[];
+  candles: Map<string, Candle[]>;
+  stale: string | null;
+  sessionDate: string;
+  exchangeTime: string;
+}> {
+  if (marketMemo && Date.now() - marketMemo.at < 20_000) return marketMemo.value;
+  const value = await loadMarketUncached();
+  marketMemo = { at: Date.now(), value };
+  return value;
+}
+
+async function loadMarketUncached(): Promise<{
   specsList: Spec[];
   candles: Map<string, Candle[]>;
   stale: string | null;

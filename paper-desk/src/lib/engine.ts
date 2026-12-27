@@ -290,8 +290,9 @@ export async function snapshot() {
     fee: number;
     pnl: number;
     reason: string;
+    created_at: string;
   }>(
-    "select day::text as day, secid, action, side, lots, price, fee, pnl, reason from fills order by id desc limit 200",
+    "select day::text as day, secid, action, side, lots, price, fee, pnl, reason, created_at::text as created_at from fills order by id desc limit 200",
   );
   const decisions = await sql<{ day: string; secid: string; side: number; lots: number; reason: string }>(
     "select day::text as day, secid, side, lots, reason from decisions order by id desc limit 40",
@@ -349,7 +350,7 @@ export async function snapshot() {
     drawdown: equity - Math.max(Number(account.peak_equity), equity),
     margin,
     free: equity - margin,
-    rule: "Каждый торговый день позиция открывается в сторону хода за 20 сессий. Вход по открытию, выход по закрытию дня. Ночь счёт плоский.",
+    rule: "Каждый торговый день позиция открывается в сторону хода за 20 сессий. Вход по открытию, выход по закрытию сессии.",
     plan_day: planDay,
     plan: plan.map((item) => ({ ...item, lots: item.side ? Math.floor(item.lots * scale) : 0 })),
     history: (await import("./history_check.json")).default,
