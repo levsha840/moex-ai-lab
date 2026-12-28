@@ -12,6 +12,7 @@ const THRESHOLD = 200;
 const ENTRY_AFTER = "12:20";
 const SESSION_GAP_MIN = 180;
 const SESSION_IDLE_MIN = 75;
+const DATA_DELAY_MIN = 15;
 
 type AccountRow = {
   start_equity: number;
@@ -100,12 +101,14 @@ function sessionDay(session: Bar[]): string {
   return session[0]?.begin.slice(0, 10) ?? "";
 }
 
-function closedBars(session: Bar[], now: string): Bar[] {
-  return session.filter((bar) => addMinutes(bar.begin, 10) <= now);
+function closedBars(session: Bar[], now: string, finished: boolean): Bar[] {
+  if (finished) return session;
+  const dataNow = addMinutes(now, -DATA_DELAY_MIN);
+  return session.filter((bar, i) => i < session.length - 1 || addMinutes(bar.begin, 10) <= dataNow);
 }
 
-export function decide(session: Bar[], now: string, armedAt: string): Decision {
-  const closed = closedBars(session, now);
+export function decide(session: Bar[], now: string, armedAt: string, finished = false): Decision {
+  const closed = closedBars(session, now, finished);
   if (closed.length < LOOKBACK + 1) {
     return { side: 0, reason: "мало закрытых 10-минутных свечей для хода за 9 свечей", move: null, signal_at: null };
   }
@@ -220,6 +223,12 @@ async function settleDay(day: string, equity: number, pnl: number): Promise<void
   await sql("insert into settled_days (day, equity, pnl) values ($1, $2, $3) on conflict (day) do nothing", [day, equity, pnl]);
 }
 
+async function barsFromDay(): Promise<string> {
+  const rows = await sql<{ day: string | null }>("select max(day)::text as day from settled_days");
+  const anchor = rows[0]?.day ? rows[0].day.slice(0, 10) : START_DAY;
+  return addMinutes(`${anchor} 00:00:00`, -24 * 60).slice(0, 10);
+}
+
 async function runTick(): Promise<void> {
   if (process.env.MOEX_ENABLE_LIVE_TRADING === "true" || process.env.T_INVEST_EXECUTE === "true") {
     throw new Error("живая торговля запрещена");
@@ -228,49 +237,37 @@ async function runTick(): Promise<void> {
   const spec = await loadSpec();
   const clock = boardClock();
   const now = clockStamp(clock.exchangeTime);
-  const fromDay = addMinutes(`${START_DAY} 00:00:00`, -3 * 24 * 60).slice(0, 10);
-  const bars = await loadBars(fromDay);
-  const sessions = splitSessions(bars);
-  const current = sessions[sessions.length - 1] ?? [];
-  const day = sessionDay(current) || clock.sessionDate || now.slice(0, 10);
-  const idle = sessionIdle(current, now);
+  const sessions = splitSessions(await loadBars(await barsFromDay()));
+  const settled = new Set(
+    (await sql<{ day: string }>("select day::text as day from settled_days")).map((row) => row.day.slice(0, 10)),
+  );
 
   let cash = Number(account.cash);
   let peak = Number(account.peak_equity);
-  const positions = await sql<Position>(
-    "select secid, side, lots, entry, entry_day::text as entry_day, go, mult from positions",
-  );
-  const open = positions[0];
 
-  if (open && (idle || open.entry_day.slice(0, 10) !== day)) {
-    const exitDay = open.entry_day.slice(0, 10);
-    const startCash = cash;
-    const exit = current[current.length - 1]?.close ?? spec.last ?? null;
-    cash = await closeAll(exitDay, cash, exit, "конец сессии, позиция внутри дня закрыта");
-    peak = Math.max(peak, cash);
-    await settleDay(exitDay, cash, cash - startCash);
-    await setCash(cash, peak);
-  }
+  for (let s = 0; s < sessions.length; s += 1) {
+    const session = sessions[s];
+    const day = sessionDay(session);
+    if (day < START_DAY || settled.has(day)) continue;
+    const finished = s < sessions.length - 1 || sessionIdle(session, now);
 
-  const stillOpen = await sql<Position>(
-    "select secid, side, lots, entry, entry_day::text as entry_day, go, mult from positions",
-  );
-  if (!stillOpen[0] && !idle && current.length && day >= START_DAY) {
-    const decided = decide(current, now, account.armed_at);
-    const price = spec.last ?? current[current.length - 1]?.close ?? 0;
-    if (decided.side && price) {
-      const before = cash;
-      cash = await openSide(day, cash, spec, decided.side, price, decided.reason);
-      if (cash !== before) {
+    const opened = await sql<{ n: string }>("select count(*)::text as n from fills where day = $1 and action = 'open'", [day]);
+    if (Number(opened[0]?.n ?? 0) === 0) {
+      const decided = decide(session, now, account.armed_at, finished);
+      const next = decided.signal_at ? session.find((bar) => bar.begin >= decided.signal_at!) : undefined;
+      if (decided.side && next) {
+        cash = await openSide(day, cash, spec, decided.side, next.open, decided.reason);
         peak = Math.max(peak, cash);
         await setCash(cash, peak);
       }
     }
-  } else if (!stillOpen[0] && idle && day >= START_DAY) {
-    const settled = await sql<{ day: string }>("select day::text as day from settled_days where day = $1", [day]);
-    if (!settled[0]) {
-      await settleDay(day, cash, 0);
-    }
+
+    if (!finished) break;
+    cash = await closeAll(day, cash, session[session.length - 1].close, "конец сессии, позиция внутри дня закрыта");
+    const total = await sql<{ pnl: number | null }>("select sum(pnl) as pnl from fills where day = $1", [day]);
+    peak = Math.max(peak, cash);
+    await settleDay(day, cash, Number(total[0]?.pnl ?? 0));
+    await setCash(cash, peak);
   }
 
   await sql("update account set cash = $1, peak_equity = $2, updated_at = now() where id = 1", [cash, peak]);
@@ -305,8 +302,7 @@ export async function snapshot() {
   let futoi: FutoiBook | null = null;
   try {
     spec = await loadSpec();
-    const fromDay = addMinutes(`${START_DAY} 00:00:00`, -3 * 24 * 60).slice(0, 10);
-    bars = await loadBars(fromDay);
+    bars = await loadBars(await barsFromDay());
   } catch (err) {
     error = error ?? (err instanceof Error ? err.message : "нет рынка");
   }
@@ -320,7 +316,7 @@ export async function snapshot() {
   const sessions = splitSessions(bars);
   const current = sessions[sessions.length - 1] ?? [];
   const idle = sessionIdle(current, stamp);
-  const decided = current.length ? decide(current, stamp, account.armed_at) : { side: 0, reason: "нет 10-минутных свечей текущей сессии", move: null, signal_at: null };
+  const decided = current.length ? decide(current, stamp, account.armed_at, idle) : { side: 0, reason: "нет 10-минутных свечей текущей сессии", move: null, signal_at: null };
   const positions = await sql<Position>(
     "select secid, side, lots, entry, entry_day::text as entry_day, go, mult from positions",
   );
@@ -410,7 +406,7 @@ export async function snapshot() {
     drawdown: equity - Math.max(Number(account.peak_equity), equity),
     margin,
     free: equity - margin,
-    rule: "Счёт спекулирует биткоином BTCUSDF внутри сессии по 10-минутным свечам. До закрытия свечи 12:20 счёт не входит. Если после этого закрытие ушло от закрытия 9 свечей назад на 200 пунктов или больше, счёт входит в сторону этого хода. Размер: 20% капитала на гарантийное обеспечение, не больше 50%. Позиция держится до конца сессии и через ночь не переносится. Комиссия модели 1 ₽ за лот на вход и 1 ₽ за лот на выход. Если хода на 200 пунктов нет, день проходит без сделки. Отдельный день может закрыться в минус.",
+    rule: "Счёт спекулирует биткоином BTCUSDF внутри сессии по 10-минутным свечам. До закрытия свечи 12:20 счёт не входит. Если после этого закрытие ушло от закрытия 9 свечей назад на 200 пунктов или больше, счёт входит в сторону этого хода по открытию следующей свечи. Котировки биржи приходят с задержкой 15 минут, поэтому вход и выход записываются по ценам этих свечей. Размер: 20% капитала на гарантийное обеспечение, не больше 50%. Позиция держится до конца сессии и через ночь не переносится. Комиссия модели 1 ₽ за лот на вход и 1 ₽ за лот на выход. Если хода на 200 пунктов нет, день проходит без сделки. Отдельный день может закрыться в минус.",
     plan_day: planDay,
     plan: {
       secid: SECID,

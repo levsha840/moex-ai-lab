@@ -103,7 +103,7 @@ export async function loadSpec(): Promise<Spec> {
 export async function loadBars(fromDay: string): Promise<Bar[]> {
   const out: Bar[] = [];
   let start = 0;
-  for (let page = 0; page < 8; page += 1) {
+  for (let page = 0; page < 40; page += 1) {
     const payload = (await requestJson(
       `${ISS}/engines/futures/markets/forts/securities/${SECID}/candles.json?iss.meta=off&interval=10&from=${fromDay}&start=${start}`,
     )) as { candles: { columns: string[]; data: unknown[][] } };
