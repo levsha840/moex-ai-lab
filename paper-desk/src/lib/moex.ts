@@ -109,7 +109,11 @@ export async function loadSpecs(): Promise<Spec[]> {
     dataversion?: { columns: string[]; data: unknown[][] };
   };
   const version = payload.dataversion ? rows(payload.dataversion)[0] : undefined;
-  const systime = rows(payload.marketdata).map((row) => String(row.SYSTIME ?? "")).find((value) => value.length >= 16) ?? "";
+  const systime = rows(payload.marketdata)
+    .map((row) => String(row.SYSTIME ?? ""))
+    .filter((value) => value.length >= 16)
+    .sort()
+    .pop() ?? "";
   lastBoard = {
     sessionDate: String(version?.trade_session_date ?? "").slice(0, 10),
     exchangeTime: systime || stampFromSeq(version?.seqnum),
