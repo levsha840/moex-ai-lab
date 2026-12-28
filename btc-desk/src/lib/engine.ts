@@ -39,8 +39,6 @@ type Decision = {
   signal_at: string | null;
 };
 
-let chain: Promise<void> = Promise.resolve();
-
 function pnlRub(side: number, lots: number, entry: number, exit: number, mult: number): number {
   return (exit - entry) * mult * lots * side;
 }
@@ -273,13 +271,13 @@ async function runTick(): Promise<void> {
   await sql("update account set cash = $1, peak_equity = $2, updated_at = now() where id = 1", [cash, peak]);
 }
 
+let running: Promise<void> | null = null;
+
 export function tick(): Promise<void> {
-  const next = chain.then(runTick, runTick);
-  chain = next.then(
-    () => undefined,
-    () => undefined,
-  );
-  return next;
+  running ??= runTick().finally(() => {
+    running = null;
+  });
+  return running;
 }
 
 function sideWord(side: number): string {
@@ -288,7 +286,24 @@ function sideWord(side: number): string {
   return "вне рынка";
 }
 
-export async function snapshot() {
+let snapshotMemo: { at: number; value: Promise<Awaited<ReturnType<typeof buildSnapshot>>> } | null = null;
+
+export function snapshot() {
+  if (snapshotMemo && Date.now() - snapshotMemo.at < 15_000) return snapshotMemo.value;
+  const memo = { at: Number.POSITIVE_INFINITY, value: buildSnapshot() };
+  snapshotMemo = memo;
+  memo.value.then(
+    () => {
+      memo.at = Date.now();
+    },
+    () => {
+      if (snapshotMemo === memo) snapshotMemo = null;
+    },
+  );
+  return memo.value;
+}
+
+async function buildSnapshot() {
   let error: string | null = null;
   try {
     await tick();

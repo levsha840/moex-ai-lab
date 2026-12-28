@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import tls from "node:tls";
+import { Agent, fetch as undiciFetch } from "undici";
 
 const ISS = "https://iss.moex.com/iss";
 
@@ -41,13 +42,16 @@ export function boardClock(): { sessionDate: string; exchangeTime: string } {
   return lastBoard;
 }
 
-async function requestJson(url: string, headers: Record<string, string> = {}): Promise<unknown> {
+let dispatcher: Agent | null = null;
+
+async function requestJson(url: string, headers: Record<string, string> = {}, attempts = 3): Promise<unknown> {
   let last: unknown;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
-      const { Agent, fetch: undiciFetch } = await import("undici");
+      dispatcher ??= new Agent({ connect: { ca: moexCa(), rejectUnauthorized: true, timeout: 10_000 }, connections: 8 });
       const response = await undiciFetch(url, {
-        dispatcher: new Agent({ connect: { ca: moexCa(), rejectUnauthorized: true } }),
+        dispatcher,
+        signal: AbortSignal.timeout(20_000),
         headers: { accept: "application/json", "user-agent": "btc-desk", ...headers },
       });
       if (!response.ok) throw new Error(`MOEX ${response.status}`);
@@ -159,7 +163,7 @@ export async function loadDaily(): Promise<Candle[]> {
 export async function loadFutoi(): Promise<FutoiBook | null> {
   const token = process.env.MOEX_ALGOPACK_TOKEN?.trim() ?? "";
   const read = async (url: string, headers: Record<string, string>, delayed: boolean) => {
-    const payload = (await requestJson(url, headers)) as { futoi?: { columns: string[]; data: unknown[][] } };
+    const payload = (await requestJson(url, headers, 1)) as { futoi?: { columns: string[]; data: unknown[][] } };
     if (!payload.futoi?.data?.length) return null;
     const raw = rows(payload.futoi);
     const newest = raw.reduce((best, row) => {

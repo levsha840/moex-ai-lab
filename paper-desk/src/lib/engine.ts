@@ -25,8 +25,6 @@ type Position = {
   mult: number;
 };
 
-let chain: Promise<void> = Promise.resolve();
-
 function pnlRub(side: number, lots: number, entry: number, exit: number, mult: number): number {
   return (exit - entry) * mult * lots * side;
 }
@@ -235,16 +233,33 @@ async function runTick(): Promise<void> {
   }
 }
 
+let running: Promise<void> | null = null;
+
 export function tick(): Promise<void> {
-  const next = chain.then(runTick, runTick);
-  chain = next.then(
-    () => undefined,
-    () => undefined,
-  );
-  return next;
+  running ??= runTick().finally(() => {
+    running = null;
+  });
+  return running;
 }
 
-export async function snapshot() {
+let snapshotMemo: { at: number; value: Promise<Awaited<ReturnType<typeof buildSnapshot>>> } | null = null;
+
+export function snapshot() {
+  if (snapshotMemo && Date.now() - snapshotMemo.at < 15_000) return snapshotMemo.value;
+  const memo = { at: Number.POSITIVE_INFINITY, value: buildSnapshot() };
+  snapshotMemo = memo;
+  memo.value.then(
+    () => {
+      memo.at = Date.now();
+    },
+    () => {
+      if (snapshotMemo === memo) snapshotMemo = null;
+    },
+  );
+  return memo.value;
+}
+
+async function buildSnapshot() {
   let error: string | null = null;
   try {
     await tick();
