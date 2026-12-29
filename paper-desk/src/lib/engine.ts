@@ -25,8 +25,6 @@ type Position = {
   mult: number;
 };
 
-let chain: Promise<void> = Promise.resolve();
-
 function pnlRub(side: number, lots: number, entry: number, exit: number, mult: number): number {
   return (exit - entry) * mult * lots * side;
 }
@@ -192,7 +190,6 @@ async function runTick(): Promise<void> {
     if (settled.has(day)) continue;
     const hasClose = [...candles.values()].some((series) => series.some((candle) => candle.day === day && candle.close));
     if (!hasClose) continue;
-    const startCash = cash;
     if ((await positionCount()) === 0) {
       cash = await openDay(day, cash, specs, candles, false);
       await setCash(cash, Math.max(peak, cash));
@@ -208,9 +205,10 @@ async function runTick(): Promise<void> {
       (pos) => candles.get(pos.secid)?.find((candle) => candle.day === day)?.close ?? null,
       "закрытие дня",
     );
+    const total = await sql<{ pnl: number | null }>("select sum(pnl) as pnl from fills where day = $1", [day]);
     await sql(
       "insert into settled_days (day, equity, pnl) values ($1, $2, $3) on conflict (day) do nothing",
-      [day, cash, cash - startCash],
+      [day, cash, Number(total[0]?.pnl ?? 0)],
     );
     settled.add(day);
     peak = Math.max(peak, cash);
@@ -235,16 +233,33 @@ async function runTick(): Promise<void> {
   }
 }
 
+let running: Promise<void> | null = null;
+
 export function tick(): Promise<void> {
-  const next = chain.then(runTick, runTick);
-  chain = next.then(
-    () => undefined,
-    () => undefined,
-  );
-  return next;
+  running ??= runTick().finally(() => {
+    running = null;
+  });
+  return running;
 }
 
-export async function snapshot() {
+let snapshotMemo: { at: number; value: Promise<Awaited<ReturnType<typeof buildSnapshot>>> } | null = null;
+
+export function snapshot() {
+  if (snapshotMemo && Date.now() - snapshotMemo.at < 15_000) return snapshotMemo.value;
+  const memo = { at: Number.POSITIVE_INFINITY, value: buildSnapshot() };
+  snapshotMemo = memo;
+  memo.value.then(
+    () => {
+      memo.at = Date.now();
+    },
+    () => {
+      if (snapshotMemo === memo) snapshotMemo = null;
+    },
+  );
+  return memo.value;
+}
+
+async function buildSnapshot() {
   let error: string | null = null;
   try {
     await tick();
@@ -291,7 +306,9 @@ export async function snapshot() {
     "select day::text as day, secid, side, lots, reason from decisions order by id desc limit 40",
   );
   const days = await sql<{ day: string; equity: number; pnl: number }>(
-    "select day::text as day, equity, pnl from settled_days order by day",
+    `select s.day::text as day, s.equity,
+      coalesce((select sum(f.pnl) from fills f where f.day = s.day), s.pnl) as pnl
+     from settled_days s order by s.day`,
   );
   const cash = Number(account.cash);
   const marked = positions.map((pos) => {

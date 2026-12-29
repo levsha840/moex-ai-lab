@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import tls from "node:tls";
+import { Agent, fetch as undiciFetch } from "undici";
 import { sql } from "./db";
 
 const ISS = "https://iss.moex.com/iss";
@@ -61,17 +62,20 @@ export type FutoiBook = {
 
 export type NewsItem = { title: string; published: string };
 
-async function iss(path: string): Promise<unknown> {
-  return requestJson(`${ISS}${path}`);
+async function iss(path: string, attempts = 3): Promise<unknown> {
+  return requestJson(`${ISS}${path}`, {}, attempts);
 }
 
-async function requestJson(url: string, headers: Record<string, string> = {}): Promise<unknown> {
+let dispatcher: Agent | null = null;
+
+async function requestJson(url: string, headers: Record<string, string> = {}, attempts = 3): Promise<unknown> {
   let last: unknown;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
-      const { Agent, fetch: undiciFetch } = await import("undici");
+      dispatcher ??= new Agent({ connect: { ca: moexCa(), rejectUnauthorized: true, timeout: 10_000 }, connections: 8 });
       const response = await undiciFetch(url, {
-        dispatcher: new Agent({ connect: { ca: moexCa(), rejectUnauthorized: true } }),
+        dispatcher,
+        signal: AbortSignal.timeout(20_000),
         headers: { accept: "application/json", "user-agent": "paper-desk", ...headers },
       });
       if (!response.ok) throw new Error(`MOEX ${response.status}`);
@@ -105,7 +109,11 @@ export async function loadSpecs(): Promise<Spec[]> {
     dataversion?: { columns: string[]; data: unknown[][] };
   };
   const version = payload.dataversion ? rows(payload.dataversion)[0] : undefined;
-  const systime = rows(payload.marketdata).map((row) => String(row.SYSTIME ?? "")).find((value) => value.length >= 16) ?? "";
+  const systime = rows(payload.marketdata)
+    .map((row) => String(row.SYSTIME ?? ""))
+    .filter((value) => value.length >= 16)
+    .sort()
+    .pop() ?? "";
   lastBoard = {
     sessionDate: String(version?.trade_session_date ?? "").slice(0, 10),
     exchangeTime: systime || stampFromSeq(version?.seqnum),
@@ -205,11 +213,19 @@ export async function loadMarket(): Promise<{
   sessionDate: string;
   exchangeTime: string;
 }> {
-  if (marketMemo && Date.now() - marketMemo.at < 20_000) return marketMemo.value;
-  const value = await loadMarketUncached();
-  marketMemo = { at: Date.now(), value };
-  return value;
+  if (marketMemo && Date.now() - marketMemo.at < 45_000) return marketMemo.value;
+  marketLoading ??= loadMarketUncached()
+    .then((value) => {
+      marketMemo = { at: Date.now(), value };
+      return value;
+    })
+    .finally(() => {
+      marketLoading = null;
+    });
+  return marketLoading;
 }
+
+let marketLoading: ReturnType<typeof loadMarketUncached> | null = null;
 
 async function loadMarketUncached(): Promise<{
   specsList: Spec[];
@@ -233,19 +249,21 @@ async function loadMarketUncached(): Promise<{
     stale = error instanceof Error ? error.message : "котировки из кэша";
   }
   const candles = new Map<string, Candle[]>();
-  for (const spec of specsList) {
-    try {
-      const series = await loadDaily(spec.secid);
-      candles.set(spec.secid, series);
-      await remember(`candles:${spec.secid}`, series);
-    } catch (error) {
-      const cached = await recall<Candle[]>(`candles:${spec.secid}`);
-      if (!cached) throw error;
-      candles.set(spec.secid, cached);
-      stale = error instanceof Error ? error.message : "свечи из кэша";
-    }
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  }
+  const loaded = await Promise.all(
+    specsList.map(async (spec) => {
+      try {
+        const series = await loadDaily(spec.secid);
+        await remember(`candles:${spec.secid}`, series);
+        return series;
+      } catch (error) {
+        const cached = await recall<Candle[]>(`candles:${spec.secid}`);
+        if (!cached) throw error;
+        stale = error instanceof Error ? error.message : "свечи из кэша";
+        return cached;
+      }
+    }),
+  );
+  specsList.forEach((spec, i) => candles.set(spec.secid, loaded[i]));
   return { specsList, candles, stale, sessionDate: lastBoard.sessionDate, exchangeTime: lastBoard.exchangeTime };
 }
 
@@ -292,19 +310,21 @@ export async function loadFutoi(secid: string): Promise<FutoiBook | null> {
     const payload = (await requestJson(
       `https://apim.moex.com/iss/analyticalproducts/futoi/securities/${ticker.toLowerCase()}.json?iss.meta=off&iss.only=futoi&latest=1`,
       { Authorization: `Bearer ${token}` },
+      1,
     )) as { futoi?: { columns: string[]; data: unknown[][] } };
     const book = payload.futoi ? futoiFromRows(ticker, rows(payload.futoi), false) : null;
     if (book) return book;
   }
   const payload = (await iss(
     `/analyticalproducts/futoi/securities/${ticker.toLowerCase()}.json?iss.meta=off&iss.only=futoi&latest=1`,
+    1,
   )) as { futoi?: { columns: string[]; data: unknown[][] } };
   if (!payload.futoi) return null;
   return futoiFromRows(ticker, rows(payload.futoi), true);
 }
 
 export async function loadNews(): Promise<NewsItem[]> {
-  const payload = (await iss("/sitenews.json?iss.meta=off")) as {
+  const payload = (await iss("/sitenews.json?iss.meta=off", 1)) as {
     sitenews?: { columns: string[]; data: unknown[][] };
   };
   if (!payload.sitenews) return [];

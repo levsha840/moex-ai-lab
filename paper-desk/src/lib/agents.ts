@@ -117,21 +117,30 @@ export async function analyze(input: {
 }): Promise<Analysis> {
   const futoi = new Map<string, FutoiBook | null>();
   const futoiErrors: string[] = [];
-  for (const spec of input.specs) {
-    try {
-      futoi.set(spec.secid, await loadFutoi(spec.secid));
-    } catch (error) {
-      futoi.set(spec.secid, null);
-      futoiErrors.push(`${spec.secid}: ${error instanceof Error ? error.message : "нет FUTOI"}`);
-    }
-  }
   let news: NewsItem[] = [];
   let newsError = "";
-  try {
-    news = await loadNews();
-  } catch (error) {
-    newsError = error instanceof Error ? error.message : "нет новостей";
-  }
+  const newsLoad = loadNews().then(
+    (items) => {
+      news = items;
+    },
+    (error: unknown) => {
+      newsError = error instanceof Error ? error.message : "нет новостей";
+    },
+  );
+  const books = await Promise.all(
+    input.specs.map(async (spec) => {
+      try {
+        return { book: await loadFutoi(spec.secid), error: "" };
+      } catch (error) {
+        return { book: null, error: `${spec.secid}: ${error instanceof Error ? error.message : "нет FUTOI"}` };
+      }
+    }),
+  );
+  input.specs.forEach((spec, i) => {
+    futoi.set(spec.secid, books[i].book);
+    if (books[i].error) futoiErrors.push(books[i].error);
+  });
+  await newsLoad;
 
   const priceLines: AgentLine[] = [];
   const futoiLines: AgentLine[] = [];
