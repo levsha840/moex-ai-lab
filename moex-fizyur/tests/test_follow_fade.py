@@ -116,38 +116,6 @@ def test_ttf_snap_close_does_not_exit_without_window():
     assert plan["d_yur_short"] == -4000
 
 
-def test_ttf_does_not_enter_while_exit_already_holds():
-    fiz_long, fiz_short = _follow_long(1959)
-    step = 3430 // 12 + 1
-    yur_short = [20000] + [20000 - step * i for i in range(1, 13)]
-    plan = build_plan(
-        SPECS["FF"],
-        _snaps(fiz_long, fiz_short, yur_short=yur_short),
-        today=date(2026, 12, 21),
-        expiry="2027-02-26",
-        equity=1_000_000,
-        go=2484.81,
-    )
-    assert plan["direction"] == "long"
-    assert plan["action"] == "wait"
-    assert plan["can_take"] is False
-    assert "выход" in plan["reason"]
-
-
-def test_ttf_enters_when_exit_window_is_clear():
-    fiz_long, fiz_short = _follow_long(1959)
-    plan = build_plan(
-        SPECS["FF"],
-        _snaps(fiz_long, fiz_short),
-        today=date(2026, 12, 21),
-        expiry="2027-02-26",
-        equity=1_000_000,
-        go=2484.81,
-    )
-    assert plan["action"] == "long"
-    assert plan["can_take"] is True
-
-
 def test_ttf_exits_when_yur_window_closes_short():
     fiz_long, fiz_short = _follow_long(1959)
     step = 3430 // 12 + 1

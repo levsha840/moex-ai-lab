@@ -145,20 +145,18 @@ def exit_reason(spec: dict[str, Any], open_side: str | None, deltas: list[dict[s
 
 
 def entry_rule_text(spec: dict[str, Any]) -> str:
-    extra = " Новый вход пропускается, пока выход по юрикам уже действует." if spec.get("ticker") == "FF" else ""
     return (
         f"Вход: физики за 60 минут закрыли от {_fmt(spec['entry'])}, окно не длиннее 75 минут. "
-        f"Закрыли лонг — лонг. Закрыли шорт — шорт.{extra}"
+        "Закрыли лонг — лонг. Закрыли шорт — шорт."
     )
 
 
 def exit_rule_text(spec: dict[str, Any]) -> str:
     shown = _fmt(spec["exit"])
     if spec["exit_kind"] == "yur_win":
-        extra = " Новый вход пропускается, пока это условие выхода ещё действует." if spec.get("ticker") == "FF" else ""
         return (
             f"Выход: юрики за 60 минут закрыли от {shown} той стороны, которую закрыли физики. "
-            f"Иначе выход на смене контракта.{extra}"
+            "Иначе выход на смене контракта."
         )
     return (
         f"Выход: юрики закрыли от {shown} той стороны, которую закрыли физики. "
@@ -219,10 +217,6 @@ def build_plan(
         reason = "окно из 12 срезов длиннее 75 минут"
     elif side and lots <= 0:
         reason = f"сигнал есть, но {deposit_frac_pct()}% депозита не хватает на 1 контракт"
-    elif side and ticker == "FF" and exit_reason(spec, side, deltas):
-        # The 60-minute YUR exit can already be true on the entry snapshot.
-        # Entering then exits on the next poll and pays the spread again.
-        reason = "выход по газу уже действует, новый вход пропускаем"
     elif side:
         action = side
         closed_side = "лонг" if side == "long" else "шорт"
@@ -280,8 +274,6 @@ def signal_marks(spec: dict[str, Any], snaps: list[dict[str, Any]]) -> list[dict
     for i, row in enumerate(deltas):
         prefix = deltas[: i + 1]
         side = entry_side(prefix, entry) if i + 1 >= WINDOW else None
-        if side and spec.get("ticker") == "FF" and exit_reason(spec, side, prefix):
-            side = None
         if side and side != prev_side:
             closed = close_at(prefix, i, "fiz") or {"long_close": 0, "short_close": 0}
             marks.append(
