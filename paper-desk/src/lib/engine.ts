@@ -72,11 +72,6 @@ async function setCash(cash: number, peak: number): Promise<void> {
   await sql("insert into equity_marks (equity) values ($1)", [cash]);
 }
 
-async function positionCount(): Promise<number> {
-  const rows = await sql<{ n: string }>("select count(*)::text as n from positions");
-  return Number(rows[0]?.n ?? 0);
-}
-
 async function openDay(
   day: string,
   cash: number,
@@ -84,8 +79,32 @@ async function openDay(
   candles: Map<string, Candle[]>,
   live: boolean,
 ): Promise<number> {
+  const held = await sql<Position>(
+    "select secid, side, lots, entry, entry_day::text as entry_day, go, mult from positions",
+  );
+  const heldIds = new Set(held.map((pos) => pos.secid));
+  const opened = new Set(
+    (await sql<{ secid: string }>("select secid from fills where day = $1 and action = 'open'", [day])).map((row) => row.secid),
+  );
   const planned: { spec: Spec; side: number; price: number; reason: string }[] = [];
   for (const spec of specs.values()) {
+    if (heldIds.has(spec.secid) || opened.has(spec.secid)) {
+      const seen = await sql<{ n: string }>(
+        "select count(*)::text as n from decisions where day = $1 and secid = $2",
+        [day, spec.secid],
+      );
+      if (Number(seen[0]?.n ?? 0) === 0) {
+        const pos = held.find((item) => item.secid === spec.secid);
+        await sql("insert into decisions (day, secid, side, lots, reason) values ($1, $2, $3, $4, $5)", [
+          day,
+          spec.secid,
+          pos?.side ?? 0,
+          pos?.lots ?? 0,
+          "позиция удерживается, сторона сигнала не сменилась",
+        ]);
+      }
+      continue;
+    }
     const series = candles.get(spec.secid) ?? [];
     const decided = priceSide(series, day);
     const side = decided.side;
@@ -108,10 +127,13 @@ async function openDay(
     });
   }
   let sized = planned.map((item) => ({ ...item, lots: Math.floor((cash * FRAC) / item.spec.go) }));
-  const need = sized.reduce((sum, item) => sum + item.spec.go * Math.max(item.lots, 0), 0);
+  const heldMargin = held.reduce((sum, pos) => sum + pos.go * pos.lots, 0);
+  const need = heldMargin + sized.reduce((sum, item) => sum + item.spec.go * Math.max(item.lots, 0), 0);
   const cap = cash * MARGIN_CAP;
   if (need > cap && need > 0) {
-    const scale = cap / need;
+    const room = Math.max(cap - heldMargin, 0);
+    const fresh = need - heldMargin;
+    const scale = fresh > 0 ? room / fresh : 0;
     sized = sized.map((item) => ({ ...item, lots: Math.floor(item.lots * scale) }));
   }
   let next = cash;
@@ -146,22 +168,46 @@ async function openDay(
   return next;
 }
 
-async function closeAll(
+function nextKnownDay(day: string, candles: Map<string, Candle[]>): string {
+  const later = [...new Set([...candles.values()].flat().map((candle) => candle.day))].filter((item) => item > day).sort();
+  return later[0] ?? nextSession(day);
+}
+
+async function markedEquity(cash: number, candles: Map<string, Candle[]>, day: string): Promise<number> {
+  const positions = await sql<Position>(
+    "select secid, side, lots, entry, entry_day::text as entry_day, go, mult from positions",
+  );
+  let equity = cash;
+  for (const pos of positions) {
+    const close = candles.get(pos.secid)?.find((candle) => candle.day === day)?.close;
+    if (!close) continue;
+    equity += pnlRub(pos.side, pos.lots, pos.entry, close, pos.mult);
+  }
+  return equity;
+}
+
+async function closeChanged(
   day: string,
   cash: number,
-  priceOf: (pos: Position) => number | null,
-  reason: string,
+  candles: Map<string, Candle[]>,
 ): Promise<number> {
+  const nextDay = nextKnownDay(day, candles);
   const positions = await sql<Position>(
     "select secid, side, lots, entry, entry_day::text as entry_day, go, mult from positions",
   );
   let next = cash;
   for (const pos of positions) {
-    const price = priceOf(pos);
+    const series = candles.get(pos.secid) ?? [];
+    const decided = priceSide(series, nextDay);
+    if (decided.side === pos.side) continue;
+    const price = series.find((candle) => candle.day === day)?.close ?? null;
     if (!price) continue;
     const fee = FEE_SIDE * pos.lots;
     const gross = pnlRub(pos.side, pos.lots, pos.entry, price, pos.mult);
     next += gross - fee;
+    const reason = decided.side
+      ? "сигнал сменил сторону, позиция закрыта по закрытию сессии"
+      : `${decided.reason}, позиция закрыта по закрытию сессии`;
     await sql(
       "insert into fills (day, secid, action, side, lots, price, fee, pnl, reason) values ($1, $2, 'close', $3, $4, $5, $6, $7, $8)",
       [day, pos.secid, pos.side, pos.lots, price, fee, gross - fee, reason],
@@ -190,28 +236,23 @@ async function runTick(): Promise<void> {
     if (settled.has(day)) continue;
     const hasClose = [...candles.values()].some((series) => series.some((candle) => candle.day === day && candle.close));
     if (!hasClose) continue;
-    if ((await positionCount()) === 0) {
-      cash = await openDay(day, cash, specs, candles, false);
-      await setCash(cash, Math.max(peak, cash));
-    }
+    const before = await sql<{ equity: number }>("select equity from settled_days order by day desc limit 1");
+    const previous = Number(before[0]?.equity ?? START_EQUITY);
+    cash = await openDay(day, cash, specs, candles, false);
+    await setCash(cash, Math.max(peak, cash));
     const open = await sql<Position>(
       "select secid, side, lots, entry, entry_day::text as entry_day, go, mult from positions",
     );
     const missingClose = open.some((pos) => !candles.get(pos.secid)?.find((candle) => candle.day === day)?.close);
     if (missingClose) continue;
-    cash = await closeAll(
-      day,
-      cash,
-      (pos) => candles.get(pos.secid)?.find((candle) => candle.day === day)?.close ?? null,
-      "закрытие дня",
-    );
-    const total = await sql<{ pnl: number | null }>("select sum(pnl) as pnl from fills where day = $1", [day]);
+    cash = await closeChanged(day, cash, candles);
+    const equity = await markedEquity(cash, candles, day);
     await sql(
       "insert into settled_days (day, equity, pnl) values ($1, $2, $3) on conflict (day) do nothing",
-      [day, cash, Number(total[0]?.pnl ?? 0)],
+      [day, equity, equity - previous],
     );
     settled.add(day);
-    peak = Math.max(peak, cash);
+    peak = Math.max(peak, equity);
     await setCash(cash, peak);
   }
 
@@ -221,7 +262,7 @@ async function runTick(): Promise<void> {
     sessionDate >= START_DAY &&
     !sessionFinished(sessionDate, exchangeTime, sessionDate) &&
     !settled.has(sessionDate) &&
-    (await positionCount()) === 0 &&
+    Number((await sql<{ n: string | number }>("select count(*)::text as n from decisions where day = $1", [sessionDate]))[0]?.n ?? 0) === 0 &&
     [...candles.values()].some((series) => series.some((candle) => candle.day === sessionDate));
 
   if (canOpenToday) {
@@ -307,7 +348,9 @@ async function buildSnapshot() {
   );
   const days = await sql<{ day: string; equity: number; pnl: number }>(
     `select s.day::text as day, s.equity,
-      coalesce((select sum(f.pnl) from fills f where f.day = s.day), s.pnl) as pnl
+      case when s.day <= '2026-12-30'
+        then coalesce((select sum(f.pnl) from fills f where f.day = s.day), s.pnl)
+        else s.pnl end as pnl
      from settled_days s order by s.day`,
   );
   const cash = Number(account.cash);
@@ -362,7 +405,7 @@ async function buildSnapshot() {
     drawdown: equity - Math.max(Number(account.peak_equity), equity),
     margin,
     free: equity - margin,
-    rule: "Каждый торговый день позиция открывается в сторону хода за 20 сессий по восьми вечным контрактам: доллар, евро, юань, золото, индекс, биткоин, эфир и солана. Если прошлая сессия уже прошла больше 2% в ту же сторону, вход пропускается. Вход по открытию, выход по закрытию сессии. Агенты читают цену, позиции физиков и юриков, стакан, сообщения биржи, отбор бумаг и состояние счёта. Новые бумаги входят со следующей сессии, когда счёт снова плоский.",
+    rule: "Позиция открывается в сторону хода за 20 сессий по восьми вечным контрактам: доллар, евро, юань, золото, индекс, биткоин, эфир и солана. Если прошлая сессия уже прошла больше 2% в ту же сторону, вход пропускается. Вход по открытию. Позиция держится через следующую сессию, пока сторона сигнала не сменилась. Если сигнал пропал или развернулся, выход по закрытию текущей сессии. Правило включено после проверки: на отрезке 2024–2025 и отдельно на 2026 году оно дало больший доход и меньшую просадку, чем выход каждый день. Агенты читают цену, позиции физиков и юриков, стакан, сообщения биржи, отбор бумаг и состояние счёта.",
     analysis: analysisMemo?.value ?? (await readAnalysis()),
     plan_day: planDay,
     plan: plan.map((item) => ({ ...item, lots: item.side ? Math.floor(item.lots * scale) : 0 })),
